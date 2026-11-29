@@ -32,12 +32,26 @@
 
 - Backend tests: `docker compose --profile tools run --build --rm backend-tests pytest -q`
 - Browser/API tests: `RYNCTL_PORT=18080 make e2e-tests`
+- Local runs: also export `COMPOSE_PROJECT_NAME=rynctl-monitor-test` plus test-only
+  `RYNCTL_SECRET` / `RYNCTL_ADMIN_PASSWORD` (the CI values work). Without the project
+  name, `make e2e-tests` reuses the real `rynctl-monitor_rynctl-data` volume, whose
+  stored admin password will not match, and CI-style `down -v` would delete it.
+  Clean up with `docker compose --profile tools down -v --rmi local` under the same name.
 - Python audit: `pip-audit -r requirements.txt -r requirements-dev.txt`
 - Frontend audit: `cd frontend && npm audit --audit-level=low`
 - E2E package audit: `cd tests && npm audit --audit-level=low`
 
 ## Latest Verification
 
+- 2026-11-30, `main` after #25, #26, #29 and #31: the fastapi 0.162 / httpx2 2.16
+  bump broke `test_unsigned_or_tampered_cookie_is_rejected` (CI red). Root cause was
+  the test, not the app: `cookies.set()` added a domain-less cookie next to the signed
+  login cookie, the client sent both, and Starlette keeps the last value. httpx2 2.13
+  happened to send the raw one last; 2.16 sends the signed one last. The test now
+  clears the jar, asserts the exact `Cookie` header, and checks a signed control. It
+  passes on httpx2 2.13.1 and 2.16.0 and fails against a mutant `unsign_token()` that
+  accepts unsigned tokens. Full run: frontend build OK, 69/69 backend, 32/32 e2e plus
+  the scheduler proof, `pip-audit` clean, npm audits clean at `low`.
 - CI hardening and Playwright single-sourcing: 69 backend tests passed;
   `pip-audit` clean; frontend and e2e package audits clean; the e2e image built
   from the derived `PLAYWRIGHT_VERSION` and reported Playwright 1.64.0.
