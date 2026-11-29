@@ -35,17 +35,32 @@ def test_session_cookie_is_signed_not_raw_token(client):
     assert cookie_value.startswith(raw_token + ".")
 
 
+def _send_only_session_cookie(client, value):
+    # cookies.set() adds a second, domain-less cookie next to the signed one
+    # from login, and the client sends both; Starlette keeps the last, so the
+    # outcome depended on httpx2's header order. Clear the jar so the request
+    # carries exactly the cookie under test, and prove it.
+    client.cookies.clear()
+    client.cookies.set("session_token", value)
+    assert client.build_request("GET", "/api/auth/me").headers["cookie"] == f"session_token={value}"
+
+
 def test_unsigned_or_tampered_cookie_is_rejected(client):
     res = client.post("/api/auth/login", json={"username": "admin", "password": "TestAdmin123!"})
-    raw_token = client.cookies.get("session_token").rpartition(".")[0]
+    signed = client.cookies.get("session_token")
+    raw_token = signed.rpartition(".")[0]
 
     # A raw DB token (as if leaked from the database) without a valid signature
     # must not be accepted as a browser cookie.
-    client.cookies.set("session_token", raw_token)
+    _send_only_session_cookie(client, raw_token)
     assert client.get("/api/auth/me").status_code == 401
 
-    client.cookies.set("session_token", f"{raw_token}.deadbeef")
+    _send_only_session_cookie(client, f"{raw_token}.deadbeef")
     assert client.get("/api/auth/me").status_code == 401
+
+    # Control: the same request path accepts the genuine signed cookie.
+    _send_only_session_cookie(client, signed)
+    assert client.get("/api/auth/me").status_code == 200
 
 
 def test_secure_cookie_flag_honored(monkeypatch, tmp_path):
