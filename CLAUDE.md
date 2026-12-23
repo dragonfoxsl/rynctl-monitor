@@ -59,6 +59,7 @@ pytest
 | `security.py` | PBKDF2-SHA256 (100k iterations), 64-char hex session tokens, CSRF tokens, role checks |
 | `middleware.py` | SecurityHeadersMiddleware, RateLimitMiddleware (per-IP sliding window), CSRFMiddleware, RequestLoggingMiddleware |
 | `rsync.py` | `build_rsync_command()`, `parse_rsync_stats()`, `run_rsync_job()` (subprocess + timeout + retry) |
+| `ssh.py` | Shared `ssh_options()` for jobs, SSH test, and remote browse; host keys kept in `{DATA_DIR}/known_hosts` |
 | `job_runner.py` | Thread-safe queue + `RYNCTL_MAX_CONCURRENT_JOBS` worker threads, `enqueue_job()`, `stop_job()`, prevents duplicate/concurrent runs |
 | `scheduler.py` | APScheduler cron triggers, `schedule_job()`, `load_schedules()` on startup |
 | `models.py` | Pydantic request models (LoginRequest, JobPayload, SSHTestRequest, BrowseRequest, etc.) |
@@ -127,6 +128,7 @@ Exit codes: 0=success, -1=exception, -2=timeout, -3=stale/interrupted, -4=stoppe
 | `sessions` | token (PK, 64-char hex), user_id, csrf_token, expires_at |
 | `jobs` | id, name, source, destination, remote_host, ssh_port/key, flags, exclude_patterns, bandwidth_limit, custom_flags, tags, schedule_cron/enabled, retry_max/delay, max_runtime |
 | `job_runs` | id, job_id, status, attempt, started/finished_at, exit_code, bytes/files_transferred, total_size, log_file, error_message |
+| `pending_retries` | job_id (PK), attempt, due_at — resumed on startup |
 | `audit_log` | id, user_id, username, action, target_type/id, details, created_at |
 
 Schema auto-applied on first startup. New columns added via `ALTER TABLE IF NOT EXISTS` pattern in `database.py`. Admin user seeded if DB is empty, password from `RYNCTL_ADMIN_PASSWORD`, which is required — there is no default.

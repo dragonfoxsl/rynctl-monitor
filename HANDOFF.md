@@ -43,6 +43,12 @@
 
 ## Latest Verification
 
+- 2026-12-23, backup reliability: jobs to a new SSH host work and changed host keys
+  are refused, pending retries survive a restart, run times are right outside UTC,
+  `TZ` sets the schedule zone, and restore no longer loses changes left in the
+  write-ahead log. `tests/unit/test_ssh_transfers.py` needs `openssh-server` and is
+  skipped without it. Full run: 142/142 backend, 35/35 e2e, audits clean.
+
 - 2026-12-23, release blockers: flags reach rsync as separate arguments, numeric
   cron weekdays follow cron, SSH option injection and data directory access are
   refused, session tokens are stored hashed, jobs can be stopped and run two at a
@@ -66,9 +72,6 @@
   from the derived `PLAYWRIGHT_VERSION` and reported Playwright 1.64.0.
 
 ## Open Items
-
-- Publish a new release: the GHCR `latest` image is still v0.0.2, which seeds
-  `admin`/`admin` and ignores `RYNCTL_ADMIN_PASSWORD`.
 
 - Keep the scheduled-job proof check in the e2e suite when scheduler behavior changes.
 - Keep e2e workflow fixture creation after the e2e image build and use `--no-deps` for the test run.

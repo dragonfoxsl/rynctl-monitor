@@ -12,6 +12,7 @@ data/
 
 # Environment
 .env
+/ssh/
 .env.*
 
 # Frontend

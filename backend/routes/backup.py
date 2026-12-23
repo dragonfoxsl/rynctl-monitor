@@ -3,6 +3,7 @@
 import os
 import sqlite3
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
@@ -40,7 +41,7 @@ async def download_backup(request: Request):
     os.close(fd)
     source = get_db()
     try:
-        with sqlite3.connect(backup_name) as target:
+        with closing(sqlite3.connect(backup_name)) as target:
             source.backup(target)
     finally:
         source.close()
@@ -75,7 +76,9 @@ async def restore_backup(request: Request, file: UploadFile = File(...)):
     try:
         upload_path.write_bytes(content)
         try:
-            with sqlite3.connect(str(upload_path)) as conn:
+            # Closing folds the write-ahead log into the file; anything still in it
+            # would be left behind when only the file is moved into place.
+            with closing(sqlite3.connect(str(upload_path))) as conn:
                 conn.row_factory = sqlite3.Row
                 row = conn.execute("PRAGMA integrity_check").fetchone()
                 if not row or row[0] != "ok":
@@ -92,6 +95,9 @@ async def restore_backup(request: Request, file: UploadFile = File(...)):
                     )
                 prepare_database(conn)
                 validate_database_schema(conn)
+                # Retries that were waiting when the backup was made are out of date.
+                conn.execute("DELETE FROM pending_retries")
+                conn.commit()
         except (sqlite3.DatabaseError, ValueError) as exc:
             raise HTTPException(status_code=400, detail="SQLite integrity check failed") from exc
 
@@ -101,7 +107,10 @@ async def restore_backup(request: Request, file: UploadFile = File(...)):
             with maintenance_boundary():
                 if DB_PATH.exists():
                     safety = DATA_DIR / f"rynctl_pre_restore_{utc_now().strftime('%Y%m%d_%H%M%S_%f')}.db"
-                    with sqlite3.connect(str(DB_PATH)) as source, sqlite3.connect(str(safety)) as target:
+                    with (
+                        closing(sqlite3.connect(str(DB_PATH))) as source,
+                        closing(sqlite3.connect(str(safety))) as target,
+                    ):
                         source.backup(target)
                 # No connection can recreate stale sidecars between cleanup and replacement.
                 for suffix in ("-wal", "-shm"):

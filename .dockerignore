@@ -10,3 +10,4 @@ docker-compose.yml
 rynctl-server
 .claude
 data
+/ssh

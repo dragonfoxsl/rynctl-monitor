@@ -65,7 +65,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install system deps
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rsync openssh-client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rsync openssh-client openssh-server
       - name: Install Python deps
         run: pip install -r requirements-dev.txt
       - name: Audit Python deps

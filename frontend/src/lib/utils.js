@@ -12,14 +12,19 @@ export function formatNumber(n) {
   return Number(n).toLocaleString('en-US');
 }
 
+// The API sends UTC as "YYYY-MM-DD HH:MM:SS"; without a zone, browsers read it as local time.
+function parseUtc(dateStr) {
+  return new Date(dateStr.replace(' ', 'T') + 'Z');
+}
+
 export function timeAgo(dateStr) {
   if (!dateStr) return '\u2014';
-  const diff = (Date.now() - new Date(dateStr).getTime()) / 1000;
+  const diff = (Date.now() - parseUtc(dateStr).getTime()) / 1000;
   if (diff < 60) return 'just now';
   if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
   if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
   if (diff < 2592000) return Math.floor(diff / 86400) + 'd ago';
-  return new Date(dateStr).toLocaleDateString();
+  return parseUtc(dateStr).toLocaleDateString();
 }
 
 export function escapeHtml(s) {

@@ -3,6 +3,8 @@ Job CRUD routes — list, create, update, delete, run, preview, and per-job runs
 Includes tags support and retry configuration.
 """
 
+import shlex
+
 from fastapi import APIRouter, HTTPException, Request
 
 from backend.config import JOB_TIMEOUT_SECS
@@ -250,7 +252,7 @@ async def preview_job(job_id: int, request: Request):
         if not job:
             raise HTTPException(status_code=404, detail="Job not found")
         cmd = build_rsync_command(dict(job))
-        return {"command": " ".join(cmd)}
+        return {"command": shlex.join(cmd)}
     finally:
         conn.close()
 

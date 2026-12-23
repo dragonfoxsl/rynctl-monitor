@@ -59,6 +59,13 @@ CREATE TABLE IF NOT EXISTS job_runs (
     error_message     TEXT
 );
 
+-- Retries waiting for their delay, kept so a restart does not lose them.
+CREATE TABLE IF NOT EXISTS pending_retries (
+    job_id  INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+    attempt INTEGER NOT NULL,
+    due_at  TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS audit_log (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id     INTEGER,

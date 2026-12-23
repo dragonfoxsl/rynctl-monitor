@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.database import init_db
-from backend.job_runner import start_runner, stop_runner
+from backend.job_runner import load_retries, start_runner, stop_runner
 from backend.logging_config import setup_logging
 from backend.middleware import CSRFMiddleware, RateLimitMiddleware, RequestLoggingMiddleware, SecurityHeadersMiddleware
 from backend.routes import auth, backup, crontab, health, jobs, metrics_route, runs, stats, transfer, users
@@ -71,6 +71,7 @@ async def lifespan(app: FastAPI):
     init_db()
     recover_running_jobs()
     start_runner()
+    load_retries()
     scheduler.start()
     load_schedules()
     yield
