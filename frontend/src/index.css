@@ -21,7 +21,7 @@
 
   --accent: #2563EB;
   --accent-hover: #2563EB;
-  --accent-text: #2563EB; /* darker accent for text — meets AA on light surfaces */
+  --accent-text: #1D4ED8; /* darker accent for text — meets AA on every light surface */
   --accent-light: rgba(59, 130, 246, 0.08);
   --accent-border: rgba(59, 130, 246, 0.3);
 
@@ -269,7 +269,7 @@ button:disabled, fieldset:disabled button { cursor: not-allowed; }
   margin-bottom: 24px;
 }
 .page-actions, .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.stat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 28px; }
+.stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 28px; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 20px; }
 .form-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .fields-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
@@ -285,11 +285,13 @@ button:disabled, fieldset:disabled button { cursor: not-allowed; }
   display: flex;
   justify-content: flex-end;
   gap: 10px;
-  margin: 20px -24px 0;
-  padding: 14px 24px;
+  margin-top: 20px;
+  padding: 14px 0;
   background: var(--bg-primary);
   border-top: 1px solid var(--border-primary);
 }
+/* Reaches the edges of a dialog, which pads its content */
+.form-actions.in-dialog { bottom: -24px; margin: 20px -24px -24px; padding: 14px 24px; }
 .list-row {
   display: flex;
   align-items: center;
@@ -323,7 +325,8 @@ button:disabled, fieldset:disabled button { cursor: not-allowed; }
   text-transform: uppercase;
   color: var(--text-muted);
 }
-.data-table td { padding: 14px 16px; overflow-wrap: anywhere; }
+.data-table td { padding: 14px 16px; }
+.data-table .cell-title, .data-table .cell-wide { overflow-wrap: anywhere; }
 .data-table tr { border-bottom: 1px solid var(--border-primary); }
 .data-table tbody tr:last-child { border-bottom: none; }
 .data-table tbody tr:hover { background: var(--bg-hover); }
@@ -334,10 +337,10 @@ button:disabled, fieldset:disabled button { cursor: not-allowed; }
 
 @media (max-width: 1150px) {
   .split { grid-template-columns: minmax(0, 1fr); }
-  .stat-grid { grid-template-columns: repeat(2, 1fr); }
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1024px) {
   .topbar {
     position: sticky;
     top: 0;
@@ -367,6 +370,7 @@ button:disabled, fieldset:disabled button { cursor: not-allowed; }
   .data-table td::before {
     content: attr(data-label);
     flex: none;
+    font-family: var(--font-sans);
     font-size: 12px;
     font-weight: 500;
     text-align: left;
@@ -375,7 +379,7 @@ button:disabled, fieldset:disabled button { cursor: not-allowed; }
   .data-table td.cell-title, .data-table td.cell-wide, .data-table td.cell-empty { display: block; text-align: left; }
   .data-table td.cell-title::before, .data-table td.cell-empty::before { content: none; }
   .data-table td.cell-wide::before { display: block; margin-bottom: 2px; }
-  .cell-actions { gap: 8px; }
+  .cell-actions { flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
   /* Fingers need bigger targets, and 16px stops iOS zooming in on focus. */
   .cell-actions button, .icon-button { min-width: 44px; min-height: 44px; }

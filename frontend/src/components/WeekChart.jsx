@@ -55,13 +55,13 @@ export function WeekChart({ days }) {
           </div>
         ))}
       </div>
-      <table class="sr-only">
+      <div class="sr-only"><table>
         <caption>Runs per day</caption>
         <thead><tr><th>Day</th><th>Successful</th><th>Failed</th><th>Data</th></tr></thead>
         <tbody>
           {days.map(d => <tr key={d.day}><td>{d.day}</td><td>{d.successful}</td><td>{d.failed}</td><td>{formatBytes(d.data_transferred)}</td></tr>)}
         </tbody>
-      </table>
+      </table></div>
     </figure>
   );
 }

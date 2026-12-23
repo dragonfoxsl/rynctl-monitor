@@ -12,6 +12,10 @@ Rynctl Monitor beyond a local development machine.
   terminated before the browser.
 - Keep the app behind private access where possible: VPN, Tailscale, Cloudflare
   Access, or a similar identity-aware proxy.
+- Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` to the proxy's address as the
+  app sees it. Without it, every visitor shares one login rate limit, because all
+  requests appear to come from the proxy. Use `*` only if nothing but the proxy
+  can reach the port.
 - Set a strong `RYNCTL_SECRET` before first production start:
 
   ```bash
@@ -78,6 +82,25 @@ on directories that untrusted people can write to.
 - Schedules follow `TZ`. If your environment or `.env` already sets it, Docker
   schedules move from UTC to that zone.
 
+## Upgrading From v0.1.0 To Later Versions
+
+- `/api/metrics` and `/metrics` are no longer public. Set `RYNCTL_METRICS_TOKEN`
+  and send it from Prometheus as shown below.
+- `/docs`, `/redoc`, and `/openapi.json` are gone.
+- `/api/health` returns 503 when degraded, instead of 200.
+- `GET /api/runs` returns `{"total", "runs"}` instead of a plain list.
+- Schedules missed by up to an hour now run at startup. Set
+  `RYNCTL_SCHEDULE_GRACE_MINUTES` if a late start would be a problem.
+- Webhooks now also fire for missed, interrupted, and refused runs.
+- Changing a user's password signs out their other sessions.
+
+## Missed Schedules
+
+If the app was down or busy at a scheduled time, the job runs once as soon as it
+can, up to `RYNCTL_SCHEDULE_GRACE_MINUTES` late. Anything older is not run. It is
+recorded as a failed run with exit code `-5` and sent to the webhook, so a gap in
+backups is never silent.
+
 ## Backup And Restore Drill
 
 Export a database snapshot:
@@ -114,12 +137,18 @@ Health check:
 curl -fS http://localhost:8080/api/health
 ```
 
-Prometheus scrape example:
+It returns 503 when the database, the scheduler, or the job runner has stopped
+working, and Docker then marks the container unhealthy.
+
+Prometheus scrape example, with the value of `RYNCTL_METRICS_TOKEN` as the
+credentials:
 
 ```yaml
 scrape_configs:
   - job_name: rynctl-monitor
     metrics_path: /api/metrics
+    authorization:
+      credentials: your-metrics-token
     static_configs:
       - targets: ["rynctl-monitor.example.com"]
 ```
@@ -139,7 +168,7 @@ services:
 Alert on:
 
 - container unhealthy or restarting,
-- `/api/health` not returning `healthy`,
+- `/api/health` not returning 200,
 - low disk space on the `/data` volume,
 - repeated failed job runs,
 - backup export or restore failures.

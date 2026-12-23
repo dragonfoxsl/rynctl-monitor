@@ -30,7 +30,7 @@ export function FileBrowser({ initialPath, host, port, sshKey, onSelect, onClose
   return (
     <Modal title={host ? `Browse ${host}` : 'Browse Server Files'} icon={<Icon name="folder-open" />} onClose={onClose}
       maxWidth={520} zIndex={1100} bodyStyle={{ padding: 0 }}
-      footer={<Button onClick={() => onSelect(path)}>Select This Folder</Button>}>
+      footer={<Button disabled={loading || !!error} onClick={() => onSelect(path)}>Select This Folder</Button>}>
       <div style={{
         padding: '10px 20px', background: 'var(--bg-tertiary)', fontFamily: 'var(--font-mono)',
         fontSize: 12, color: 'var(--accent-text)', overflowWrap: 'anywhere',

@@ -64,7 +64,7 @@ export function Modal({ title, icon, onClose, children, footer, maxWidth = 440, 
     >
       <div ref={panelRef} tabIndex={-1} style={{
         background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)',
-        borderRadius: 'var(--radius-lg)', width: '100%', maxWidth, outline: 'none',
+        borderRadius: 'var(--radius-lg)', width: '100%', maxWidth, outline: 'none', overflow: 'hidden',
         maxHeight: '100%', display: 'flex', flexDirection: 'column',
         animation: 'slideUp .2s ease', boxShadow: 'var(--shadow-lg)',
       }}>

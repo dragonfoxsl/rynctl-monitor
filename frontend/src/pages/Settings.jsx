@@ -258,7 +258,7 @@ function AuditLog() {
                 <td data-label="Time" class="nowrap" title={formatDateTime(l.created_at, user.value.timezone)}>{timeAgo(l.created_at)}</td>
                 <td data-label="User">{l.username || '—'}</td>
                 <td data-label="Action"><code style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>{l.action}</code></td>
-                <td data-label="Details">{l.details || '—'}</td>
+                <td data-label="Details" class="cell-wide">{l.details || '—'}</td>
               </tr>
             ))}
             {logs.length === 0 && (

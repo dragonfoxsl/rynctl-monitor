@@ -565,7 +565,7 @@ export function CreateJob({ job, readOnly, onClose, onSaved }) {
         </div>
       </fieldset>
 
-      <div class="form-actions" style={job ? undefined : { marginInline: 0 }}>
+      <div class={`form-actions ${job ? 'in-dialog' : ''}`}>
         <Button variant="secondary" onClick={close}>{readOnly ? 'Close' : 'Cancel'}</Button>
         {!readOnly && (
           <Button onClick={save} disabled={saving}>

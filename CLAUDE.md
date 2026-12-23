@@ -55,13 +55,13 @@ pytest
 | `app.py` | FastAPI app, lifespan (init DB → recover jobs → start scheduler), CompressedStaticFiles, SPA catch-all |
 | `config.py` | Env vars + `.env` file loading (singleton) |
 | `database.py` | SQLite connection (WAL, foreign keys), schema init, ALTER TABLE migrations, admin seeding |
-| `schema.sql` | DDL: users, sessions, jobs, job_runs, audit_log (with CASCADE deletes) |
+| `schema.sql` | DDL: users, sessions, jobs, job_runs, pending_retries, audit_log, app_state (with CASCADE deletes) |
 | `security.py` | PBKDF2-SHA256 (100k iterations), 64-char hex session tokens, CSRF tokens, role checks |
-| `middleware.py` | SecurityHeadersMiddleware, RateLimitMiddleware (per-IP sliding window), CSRFMiddleware, RequestLoggingMiddleware |
+| `middleware.py` | SecurityHeadersMiddleware, RateLimitMiddleware (sliding window per session, per IP for login and visitors), CSRFMiddleware, RequestLoggingMiddleware |
 | `rsync.py` | `build_rsync_command()`, `parse_rsync_stats()`, `run_rsync_job()` (subprocess + timeout + retry) |
 | `ssh.py` | Shared `ssh_options()` for jobs, SSH test, and remote browse; host keys kept in `{DATA_DIR}/known_hosts` |
 | `job_runner.py` | Thread-safe queue + `RYNCTL_MAX_CONCURRENT_JOBS` worker threads, `enqueue_job()`, `stop_job()`, prevents duplicate/concurrent runs |
-| `scheduler.py` | APScheduler cron triggers, `schedule_job()`, `load_schedules()` on startup |
+| `scheduler.py` | APScheduler cron triggers, `schedule_job()`, `load_schedules()` and `catch_up_schedules()` on startup, `last_alive` heartbeat |
 | `models.py` | Pydantic request models (LoginRequest, JobPayload, SSHTestRequest, BrowseRequest, etc.) |
 | `metrics.py` | Prometheus-compatible exporter (counters, gauges, histograms, thread-safe) |
 | `notifications.py` | Webhook POST on job success/failure (configurable) |
@@ -75,14 +75,14 @@ pytest
 |------------|-----------|
 | `auth.py` | POST login/logout, GET me/csrf — session cookie auth, account lockout (5 failures → 15min) |
 | `jobs.py` | CRUD + run trigger + stop + preview + per-job runs — joins latest run status, supports tag filtering |
-| `runs.py` | GET recent runs (25), GET run log (50KB cap, tail if larger) |
+| `runs.py` | GET runs with paging and filters (`{total, runs}`), GET run log and status (last 50KB) |
 | `stats.py` | Dashboard: totals, success rate, 7-day daily breakdown |
 | `users.py` | Admin CRUD — password strength validation (8+ chars, mixed case + digit) |
 | `transfer.py` | SSH test, file browser (local with BROWSE_ROOTS whitelist / remote via SSH ls), job export/import, audit log |
 | `crontab.py` | Scan system crontab for rsync lines, import as jobs |
 | `backup.py` | Download/restore SQLite DB (creates safety backup before restore) |
-| `metrics_route.py` | GET /metrics and /api/metrics — Prometheus text format |
-| `health.py` | GET /api/health — checks DB connectivity + scheduler status |
+| `metrics_route.py` | GET /metrics and /api/metrics — Prometheus text format, needs a session or `RYNCTL_METRICS_TOKEN` |
+| `health.py` | GET /api/health — checks database, scheduler and job runner; 503 when degraded |
 
 ### Frontend (`frontend/src/`)
 
@@ -93,17 +93,18 @@ pytest
 | `lib/store.js` | Preact Signals: user, page, jobs, stats, runs, modal, theme (dark/light, localStorage) |
 | `lib/utils.js` | formatBytes, timeAgo, describeCron (5-field → English), buildRsyncCommand, escapeHtml |
 | `lib/flags.js` | 15 rsync flags with descriptions, DEFAULT_FLAGS: [-a, -v, -h] |
+| `lib/hooks.js` | `usePolling()` — refresh while the tab is visible |
 | `lib/icons.jsx` | SVG icon components |
 | `pages/Login.jsx` | Username/password form |
-| `pages/Dashboard.jsx` | 4 stat cards + job performance chart + recent runs |
+| `pages/Dashboard.jsx` | 4 stat cards + 7-day runs chart + recent runs |
 | `pages/Jobs.jsx` | Job table with search/filter/sort, actions (run/edit/clone/delete) |
 | `pages/CreateJob.jsx` | Two-column job form with live command preview, file browser, cron description |
-| `pages/Runs.jsx` | Run history table with log viewer modal |
+| `pages/Runs.jsx` | Run history with server-side filters and paging, log dialog that follows running jobs |
 | `pages/Users.jsx` | User management table (admin only) |
 | `pages/Settings.jsx` | SSH test, import/export, crontab scan, backup/restore (admin only) |
 | `pages/Crontab.jsx` | System crontab viewer — lists scanned rsync lines, import as jobs |
 | `pages/Flags.jsx` | Read-only reference describing every rsync flag from `lib/flags.js` |
-| `components/` | Sidebar, JobModal, UserModal, StatusBadge, SearchInput, Toast, ConfirmDialog |
+| `components/` | Sidebar, Modal (all dialogs use it), JobModal, UserModal, LogDialog, FileBrowser, ConfirmDialog, WeekChart, Button + PageHeader, StatusBadge, SearchInput, Toast |
 
 Built assets → `static/dist/`, served by FastAPI with Brotli/Gzip content negotiation.
 
@@ -118,7 +119,7 @@ Built assets → `static/dist/`, served by FastAPI with Brotli/Gzip content nego
 7. Send webhook if configured
 8. Log to `{DATA_DIR}/logs/job_{id}_{timestamp}.log`
 
-Exit codes: 0=success, -1=exception, -2=timeout, -3=stale/interrupted, -4=stopped by user
+Exit codes: 0=success, -1=exception, -2=timeout, -3=stale/interrupted, -4=stopped by user, -5=missed schedule
 
 ### Database Schema (SQLite)
 
@@ -129,6 +130,7 @@ Exit codes: 0=success, -1=exception, -2=timeout, -3=stale/interrupted, -4=stoppe
 | `jobs` | id, name, source, destination, remote_host, ssh_port/key, flags, exclude_patterns, bandwidth_limit, custom_flags, tags, schedule_cron/enabled, retry_max/delay, max_runtime |
 | `job_runs` | id, job_id, status, attempt, started/finished_at, exit_code, bytes/files_transferred, total_size, log_file, error_message |
 | `pending_retries` | job_id (PK), attempt, due_at — resumed on startup |
+| `app_state` | key (PK), value — `last_alive` heartbeat for spotting missed schedules |
 | `audit_log` | id, user_id, username, action, target_type/id, details, created_at |
 
 Schema auto-applied on first startup. New columns added via `ALTER TABLE IF NOT EXISTS` pattern in `database.py`. Admin user seeded if DB is empty, password from `RYNCTL_ADMIN_PASSWORD`, which is required — there is no default.
@@ -151,17 +153,19 @@ Schema auto-applied on first startup. New columns added via `ALTER TABLE IF NOT 
 | `RYNCTL_SECURE_COOKIES` | `false` | Set `Secure` flag on session cookie (enable for HTTPS) |
 | `RYNCTL_DATA_DIR` | `/data` | SQLite DB + logs directory |
 | `RYNCTL_LOG_LEVEL` | `INFO` | Python log level |
-| `RYNCTL_RATE_LIMIT_RPM` | `120` | API rate limit per IP |
+| `RYNCTL_RATE_LIMIT_RPM` | `120` | API rate limit per session, or per IP without one |
 | `RYNCTL_SESSION_DAYS` | `7` | Session token expiry |
 | `RYNCTL_MAX_LOGIN_ATTEMPTS` | `5` | Lockout threshold |
 | `RYNCTL_LOCKOUT_MINUTES` | `15` | Lockout duration |
 | `RYNCTL_JOB_TIMEOUT` | `0` | Job timeout (0=disabled) |
 | `RYNCTL_MAX_CONCURRENT_JOBS` | `2` | Jobs that may run at the same time |
+| `RYNCTL_SCHEDULE_GRACE_MINUTES` | `60` | Run schedules missed by up to N minutes; older ones are recorded as missed |
 | `RYNCTL_RUN_RETENTION_DAYS` | `0` | Prune job_runs + logs older than N days (0=keep forever) |
 | `RYNCTL_WEBHOOK_URL` | — | POST on job finish (empty=disabled) |
 | `RYNCTL_WEBHOOK_EVENTS` | `failure` | `failure`, `success`, or `all` |
 | `RYNCTL_BROWSE_ROOTS` | — | Comma-separated allowed local browse paths |
 | `RYNCTL_METRICS` | `true` | Enable Prometheus `/api/metrics` |
+| `RYNCTL_METRICS_TOKEN` | — | Bearer token for scraping metrics (empty=signed-in users only) |
 
 ## Security
 
@@ -169,7 +173,7 @@ Schema auto-applied on first startup. New columns added via `ALTER TABLE IF NOT 
 - **Sessions**: 64-char hex tokens, stored as SHA-256 hashes, HMAC-signed HttpOnly cookies (`token.signature`), SameSite=Lax, optional Secure
 - **Single-process**: job runner (worker threads) + rate limiter are per-process — run a single Uvicorn worker
 - **CSRF**: Separate per-session tokens, required on all mutations (except login)
-- **Rate limiting**: Per-IP sliding window (60s), configurable RPM
+- **Rate limiting**: Sliding window (60s) per session, per IP for login and visitors, configurable RPM
 - **Account lockout**: 5 failed attempts → 15min lockout
 - **Path browsing**: Validated against BROWSE_ROOTS whitelist + symlink resolution
 - **Subprocess**: rsync commands built from validated job data (`ssh_port` numeric, `-e`/`--rsh`/`--rsync-path` rejected in flags, including clustered short flags such as `-ae`), `--stats` always appended. `ssh_key` and hosts cannot carry extra ssh options, and jobs cannot use paths inside the data directory; checked on save and again on each run
@@ -182,6 +186,8 @@ Schema auto-applied on first startup. New columns added via `ALTER TABLE IF NOT 
 - npm is the canonical package manager (`npm ci --legacy-peer-deps`, used by Docker/CI); `frontend/package-lock.json` is the source of truth
 - Hash-based routing (`#dashboard`, `#jobs`, etc.)
 - Preact Signals for reactive state (no Redux)
+- Change page with `navigate()` and close the job form with `leaveForm()` (`lib/store.js`), so unsaved edits are not lost
+- Tables use the `data-table` class with a `data-label` on each cell; below 1024px rows become cards
 - Forms use `document.getElementById()` pattern (not controlled components)
 - CSS variables for theming (dark/light, accent colors)
 - JetBrains Mono for code, Inter for UI text

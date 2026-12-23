@@ -20,7 +20,7 @@ Test case IDs are stable (`TC-<area>-<n>`) for traceability. Status tags:
 |-------|------|----------|-------|----------------|
 | Unit (backend) | pytest | `tests/unit/` | fast | pure logic, validation, security helpers, job-runner state |
 | Integration (API) | Playwright `request` | `tests/e2e/*.spec.js` | medium | HTTP contract, auth, RBAC, DB side effects |
-| Browser (UI) | Playwright + Chromium | `tests/e2e/ui-flows.spec.js` | slow | rendered SPA behavior, interactions, routing |
+| Browser (UI) | Playwright + Chromium | `tests/e2e/ui-flows.spec.js`, `interface.spec.js`, `job-form.spec.js` | slow | rendered SPA behavior, interactions, routing |
 | Scheduler smoke | Playwright + APScheduler + rsync | `tests/e2e/scheduler.spec.js` | slow | real cron fire creates a successful rsync run |
 | Accessibility | axe-core | `tests/e2e/a11y.spec.js` | slow | WCAG 2 A/AA structural rules |
 | Manual | this doc | §§ below | — | exploratory, visual, cross-browser, ops |
@@ -261,7 +261,7 @@ Automated (axe, `a11y.spec.js`) + manual (keyboard, SR).
 ## 13. Cross-browser & responsive
 
 - TC-XB-01 Chromium/Firefox/WebKit: login, create job, run, view log.
-- TC-XB-02 **[gap]** ≤768px: fixed 240px sidebar + `repeat(4,1fr)` grids overflow; document as desktop-only or add breakpoints.
+- TC-XB-02 At phone width, every page fits the screen, tables become cards, and the menu slides in.
 - TC-XB-03 Dark/light: no unreadable text, toggle persists across reload.
 - TC-XB-04 Long content (huge log, 100 tags) does not break layout.
 
@@ -322,7 +322,7 @@ Automated (axe, `a11y.spec.js`) + manual (keyboard, SR).
 
 1. Role-matrix API tests (§3) for `rsync` and `readonly`.
 2. UI specs for TC-UI-CJ-03 (cron+badge), browser navigation protection for dirty forms, and Dashboard live refresh.
-3. Extend `@axe-core/playwright` to CreateJob and modal-open states.
+3. `@axe-core/playwright` covers every page in light and dark, and the edit, delete and user dialogs.
 4. Visual-regression snapshots (dark/light per page).
 5. Load test (TC-PERF-01/02) with a seeded large dataset and verify the existing `idx_job_runs_job_id` index is used.
 
@@ -349,8 +349,7 @@ Automated (axe, `a11y.spec.js`) + manual (keyboard, SR).
 1. **Persistent error + retry** behavior remains incomplete (§12).
 2. Dirty Create/Edit Job forms warn on Cancel, but browser refresh/navigation is not guarded.
 3. FileBrowser still needs focus trapping and focus return.
-4. **Responsive < 900px** remains incomplete (TC-XB-02).
-5. **Fake "Sort by" control** and **domain copy mismatch** remain UX follow-ups (P2/P3).
+4. **Responsive layout** is covered at phone width in `tests/e2e/interface.spec.js` (TC-XB-02).
 
 Closed since the original plan: CI now runs backend and Playwright tests,
 security headers have automated coverage, retention and the `job_runs(job_id)`
