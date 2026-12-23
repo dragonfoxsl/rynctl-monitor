@@ -16,6 +16,10 @@
 - Run retention keeps each job's last successful run.
 - The frontend is built with Node 24, and Python packages are up to date.
 
+### Fixed
+
+- `docker compose up` from a fresh clone stopped with "PLAYWRIGHT_VERSION is missing a value".
+
 See [Upgrading From v0.1.1 To v0.2.0](https://github.com/dragonfoxsl/rynctl-monitor/blob/main/docs/OPERATIONS.md#upgrading-from-v011-to-v020) before you update.
 
 ## 0.1.1 (2026-12-23)

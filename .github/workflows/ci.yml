@@ -85,6 +85,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # The README's quick start, so it must work without any other variables set.
       - name: Build the image and wait until it is healthy
         run: docker compose up -d --build --wait rynctl-monitor
       - name: Check that rsync and ssh run

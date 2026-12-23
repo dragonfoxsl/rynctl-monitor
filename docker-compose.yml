@@ -98,7 +98,9 @@ services:
       dockerfile: Dockerfile.test
       target: e2e-tests
       args:
-        PLAYWRIGHT_VERSION: ${PLAYWRIGHT_VERSION:?use 'make e2e-tests', which reads tests/package.json}
+        # Not marked as required, because Compose would then refuse every command without it,
+        # even "docker compose up". `make e2e-tests` reads the version from tests/package.json.
+        PLAYWRIGHT_VERSION: ${PLAYWRIGHT_VERSION:-unset-use-make-e2e-tests}
     depends_on:
       rynctl-monitor:
         condition: service_healthy
