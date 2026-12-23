@@ -1,4 +1,4 @@
-import { useEffect } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { api } from './lib/api';
 import { user, page, unsaved, isAdmin, isReadonly, navigate } from './lib/store';
 import { Sidebar } from './components/Sidebar';
@@ -28,6 +28,8 @@ const PAGES = {
 };
 
 export function App() {
+  const [checked, setChecked] = useState(false);
+
   // Check session on mount
   useEffect(() => {
     api('GET', '/api/auth/me')
@@ -35,7 +37,8 @@ export function App() {
         user.value = me;
         page.value = hashPage();
       })
-      .catch(() => { page.value = 'login'; });
+      .catch(() => {}) // Not signed in
+      .finally(() => setChecked(true));
   }, []);
 
   useEffect(() => {
@@ -55,13 +58,14 @@ export function App() {
     };
   }, []);
 
-  const signedIn = page.value !== 'login' && user.value;
+  const signedIn = !!user.value;
   const wanted = PAGES[page.value];
   const current = wanted && (!wanted.allowed || wanted.allowed()) ? wanted : PAGES.dashboard;
   const title = signedIn ? current.title : 'Sign In';
 
   useEffect(() => { document.title = `${title} · Rynctl Monitor`; }, [title]);
 
+  if (!checked) return null; // Avoids a flash of the sign-in page on reload
   if (!signedIn) return <Login />;
 
   const Page = current.view;

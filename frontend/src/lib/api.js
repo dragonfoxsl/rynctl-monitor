@@ -1,4 +1,4 @@
-import { endSession, user } from './store';
+import { endSession, unsaved, user } from './store';
 
 let csrfToken = null;
 
@@ -34,7 +34,10 @@ export async function send(method, url, { body, headers = {} } = {}) {
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) clearCsrfToken();
     const message = errorMessage(await res.json().catch(() => null), res.statusText || `Error ${res.status}`);
-    if (res.status === 401 && user.value) endSession('Your session has expired. Sign in again.');
+    if (res.status === 401 && user.value) {
+      if (unsaved.value) throw new Error('Your session has expired. Sign in from another tab, then save again to keep your changes.');
+      endSession('Your session has expired. Sign in again.');
+    }
     throw Object.assign(new Error(message), { status: res.status });
   }
   return res;

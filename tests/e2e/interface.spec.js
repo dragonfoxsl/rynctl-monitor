@@ -104,6 +104,17 @@ test.describe("Interface", () => {
     await expect(page.getByRole("heading", { name: "Run History" })).toBeVisible();
   });
 
+  test("an expired session does not throw away a half-filled job", async ({ page }) => {
+    await page.goto("/#create-job");
+    await page.locator("#jf-name").fill("Keep me");
+    await page.locator("#jf-source").fill("/tmp/a/");
+    await page.locator("#jf-dest").fill("/tmp/b/");
+    await page.context().clearCookies();
+    await page.getByRole("button", { name: "Create Job" }).click();
+    await expect(page.getByText(/Sign in from another tab/)).toBeVisible();
+    await expect(page.locator("#jf-name")).toHaveValue("Keep me");
+  });
+
   test("a read-only user can look but not change", async ({ page }) => {
     const name = `Viewed ${Date.now()}`;
     await addJob(page, { name });

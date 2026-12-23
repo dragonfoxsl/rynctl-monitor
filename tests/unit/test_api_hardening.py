@@ -126,3 +126,24 @@ def test_daily_stats_cover_seven_local_days(client, auth_headers, db):
         today, first = conn.execute("SELECT date('now', 'localtime'), date('now', 'localtime', '-6 days')").fetchone()
     assert [daily[0]["day"], daily[-1]["day"], len(daily)] == [first, today, 7]
     assert [d["runs"] for d in daily] == [0] * 6 + [1]
+
+
+@pytest.mark.parametrize("line", [
+    "0 3 * * * /usr/bin/rsync -a --exclude 'my files' /a/ /b/ >> /var/log/x.log 2>&1",
+    "0 3 * * * rsync -a --exclude 'my files' /a/ /b/ 2>/dev/null",
+])
+def test_crontab_import_leaves_out_output_redirection(client, auth_headers, line):
+    job_id = client.post("/api/crontab/import", json={"entry": line}, headers=auth_headers).json()["job_id"]
+    job = client.get(f"/api/jobs/{job_id}").json()
+    assert (job["source"], job["destination"]) == ("/a/", "/b/")
+    assert job["custom_flags"] == "--exclude 'my files'"
+
+
+@pytest.mark.parametrize("line", [
+    "0 3 * * * cd /srv && rsync -a a/ /b/",
+    "0 3 * * * rsync -a /a/ /b/ | logger",
+    "0 3 * * * rsync -a /a/ /b/$(date +%F)",
+])
+def test_crontab_import_refuses_lines_that_need_a_shell(client, auth_headers, line):
+    assert client.post("/api/crontab/import", json={"entry": line}, headers=auth_headers).status_code == 400
+    assert client.get("/api/jobs").json() == []

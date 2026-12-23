@@ -43,6 +43,15 @@
 
 ## Latest Verification
 
+- 2026-12-23, production re-check: schedules missed by a short outage run late and
+  longer gaps are recorded and reported, every kind of failed run sends the webhook,
+  imports are all-or-nothing, and logs can be followed live. Health returns 503 when
+  degraded, metrics need a session or token, the API docs are off, and database files
+  are private. The interface works on phones, dialogs share one `Modal`, unsaved job
+  edits are protected, and fonts are bundled instead of loaded from Google.
+  `docs/OPERATIONS.md` lists what changes for people upgrading.
+  Full run: 171/171 backend, 58/58 e2e, audits clean.
+
 - 2026-12-23, backup reliability: jobs to a new SSH host work and changed host keys
   are refused, pending retries survive a restart, run times are right outside UTC,
   `TZ` sets the schedule zone, and restore no longer loses changes left in the

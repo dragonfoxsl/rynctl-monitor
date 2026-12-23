@@ -213,10 +213,7 @@ export function CreateJob({ job, readOnly, onClose, onSaved }) {
   );
   const [scheduleEnabled, setScheduleEnabled] = useState(!!job?.schedule_enabled);
 
-  useEffect(() => {
-    unsaved.value = false;
-    return () => { unsaved.value = false; };
-  }, []);
+  useEffect(() => () => { unsaved.value = false; }, []);
 
   /** Wrap a control's change so that leaving the form asks first. */
   const edit = (apply) => (value) => { unsaved.value = true; apply(value); };

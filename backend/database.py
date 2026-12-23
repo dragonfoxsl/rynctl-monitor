@@ -104,7 +104,10 @@ def init_db():
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
     # Databases hold password hashes. SQLite gives its sidecar files the same mode.
     for path in (DB_PATH, *DATA_DIR.glob("rynctl.db-*"), *DATA_DIR.glob("rynctl_pre_restore_*.db")):
-        private_file(path)
+        try:
+            private_file(path)
+        except PermissionError:  # Owned by another user, or a file system without modes
+            logger.warning("Could not restrict access to %s", path)
 
     conn = get_db()
     try:

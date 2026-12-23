@@ -26,6 +26,7 @@ export function LogDialog({ run }) {
       } catch (err) {
         if (!open) return;
         setError(err.message);
+        running = err.status !== 404; // The job and its runs were deleted
       }
       if (running) timer = setTimeout(load, 2000);
     };
