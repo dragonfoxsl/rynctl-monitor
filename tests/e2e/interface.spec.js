@@ -94,6 +94,8 @@ test.describe("Interface", () => {
   test("an expired session leads to sign-in and back to the same page", async ({ page }) => {
     await page.goto("/#jobs");
     await expect(page.getByRole("heading", { name: "Jobs" })).toBeVisible();
+    // A request still loading would notice the missing session before the click
+    await page.waitForLoadState("networkidle");
     await page.context().clearCookies();
     await page.getByRole("link", { name: /Run History/ }).click();
     await expect(page.getByText("Your session has expired. Sign in again.")).toBeVisible();
