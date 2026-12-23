@@ -51,6 +51,8 @@
   edits are protected, and fonts are bundled instead of loaded from Google.
   `docs/OPERATIONS.md` lists what changes for people upgrading.
   Full run: 176/176 backend, 58/58 e2e, audits clean.
+  The expired-session browser test then failed once on `main`, because a jobs request
+  could end the session before the click. It now waits for loading to finish first.
 
 - 2026-12-23, backup reliability: jobs to a new SSH host work and changed host keys
   are refused, pending retries survive a restart, run times are right outside UTC,
