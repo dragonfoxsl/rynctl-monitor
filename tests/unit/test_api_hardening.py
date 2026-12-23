@@ -147,3 +147,16 @@ def test_crontab_import_leaves_out_output_redirection(client, auth_headers, line
 def test_crontab_import_refuses_lines_that_need_a_shell(client, auth_headers, line):
     assert client.post("/api/crontab/import", json={"entry": line}, headers=auth_headers).status_code == 400
     assert client.get("/api/jobs").json() == []
+
+
+@pytest.mark.parametrize("login", [
+    {"host": "-oProxyCommand=touch /tmp/x"},
+    {"host": "user@-oProxyCommand=x"},
+    {"host": "server extra"},
+    {"host": "server", "key": "-oProxyCommand=x"},
+    {"host": "server", "port": "22 -oProxyCommand=x"},
+])
+def test_ssh_test_and_browse_refuse_values_that_could_add_ssh_options(client, auth_headers, monkeypatch, login):
+    monkeypatch.setattr("backend.routes.transfer.subprocess.run", lambda *a, **k: pytest.fail("ssh was started"))
+    assert client.post("/api/ssh/test", json=login, headers=auth_headers).status_code == 400
+    assert client.post("/api/browse", json={**login, "path": "/"}, headers=auth_headers).status_code == 400

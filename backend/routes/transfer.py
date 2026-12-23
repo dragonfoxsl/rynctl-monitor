@@ -15,7 +15,15 @@ from backend.models import BrowseRequest, JobsImportRequest, SSHTestRequest
 from backend.security import require_auth, require_role
 from backend.scheduler import schedule_job
 from backend.ssh import ssh_options
-from backend.validation import normalize_local_browse_path, validate_cron_expression, validate_job_payload, validate_non_option_value, validate_ssh_port
+from backend.validation import (
+    normalize_local_browse_path,
+    validate_cron_expression,
+    validate_job_payload,
+    validate_non_option_value,
+    validate_remote_host,
+    validate_ssh_key,
+    validate_ssh_port,
+)
 
 router = APIRouter(prefix="/api", tags=["transfer"])
 logger = logging.getLogger(__name__)
@@ -142,16 +150,16 @@ def test_ssh(payload: SSHTestRequest, request: Request):
 
     port = payload.port
     key = payload.key
-    host = validate_non_option_value("host", host)
+    host = validate_remote_host("host", host)
     port = validate_ssh_port(port)
-    key = validate_non_option_value("key", key)
+    key = validate_ssh_key(key)
 
     cmd = ["ssh", *ssh_options(), "-o", "ConnectTimeout=5"]
     if port and port != "22":
         cmd.extend(["-p", str(port)])
     if key:
         cmd.extend(["-i", key])
-    cmd.extend([host, "echo", "rynctl-ok"])
+    cmd.extend(["--", host, "echo", "rynctl-ok"])
 
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
@@ -189,9 +197,9 @@ def browse_path(payload: BrowseRequest, request: Request):
     key = payload.key
 
     if host:
-        host = validate_non_option_value("host", host)
+        host = validate_remote_host("host", host)
         port = validate_ssh_port(port)
-        key = validate_non_option_value("key", key)
+        key = validate_ssh_key(key)
         path = validate_non_option_value("path", path)
         # Remote listing via SSH
         # Use ls -1pa to get entries with / suffix for directories
@@ -201,7 +209,7 @@ def browse_path(payload: BrowseRequest, request: Request):
             cmd.extend(["-p", str(port)])
         if key:
             cmd.extend(["-i", key])
-        cmd.extend([host, ls_cmd])
+        cmd.extend(["--", host, ls_cmd])
 
         try:
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)

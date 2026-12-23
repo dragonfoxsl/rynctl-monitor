@@ -50,7 +50,7 @@
   are private. The interface works on phones, dialogs share one `Modal`, unsaved job
   edits are protected, and fonts are bundled instead of loaded from Google.
   `docs/OPERATIONS.md` lists what changes for people upgrading.
-  Full run: 171/171 backend, 58/58 e2e, audits clean.
+  Full run: 176/176 backend, 58/58 e2e, audits clean.
 
 - 2026-12-23, backup reliability: jobs to a new SSH host work and changed host keys
   are refused, pending retries survive a restart, run times are right outside UTC,
