@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'preact/hooks';
-import { api } from '../lib/api';
-import { formatBytes, timeAgo, describeCron } from '../lib/utils';
-import { jobs, jobSearch, modal, confirmDialog, isReadonly, page } from '../lib/store';
+import { api, fetchHealth } from '../lib/api';
+import { describeCron, formatDateTime, jobDestination, timeAgo, timeUntil } from '../lib/utils';
+import { jobs, jobSearch, modal, confirmDialog, isReadonly, navigate, runJob as historyJob, user } from '../lib/store';
+import { usePolling } from '../lib/hooks';
 import { Icon } from '../lib/icons';
+import { Button, PageHeader } from '../components/Button';
 import { StatusDot } from '../components/StatusBadge';
 import { SearchInput } from '../components/SearchInput';
 import { JobModal } from '../components/JobModal';
 import { showToast } from '../components/Toast';
+
+const COLUMNS = ['Job Name', 'Source / Destination', 'Schedule', 'Last Run', 'Status', 'Actions'];
 
 export function Jobs() {
   const [loading, setLoading] = useState(jobs.value === null || jobs.value === undefined);
@@ -17,20 +21,19 @@ export function Jobs() {
     .then(j => { jobs.value = j || []; })
     .catch(e => showToast(e.message, 'error'))
     .finally(() => setLoading(false));
-
-  useEffect(() => {
+  const refresh = () => {
     loadJobs();
-    api('GET', '/api/health')
-      .then(h => setHealthy(h?.status === 'healthy'))
-      .catch(() => setHealthy(false));
-  }, []);
+    fetchHealth().then(h => setHealthy(h.status === 'healthy'));
+  };
+
+  useEffect(refresh, []);
 
   const q = (jobSearch.value || '').toLowerCase();
   const filtered = (jobs.value || []).filter(j => {
     if (!q) return true;
     return (j.name || '').toLowerCase().includes(q)
       || (j.source || '').toLowerCase().includes(q)
-      || (j.destination || '').toLowerCase().includes(q)
+      || jobDestination(j).toLowerCase().includes(q)
       || (j.tags || '').toLowerCase().includes(q);
   });
 
@@ -43,16 +46,11 @@ export function Jobs() {
 
   const all = jobs.value || [];
   const totalJobs = all.length;
-  const scheduled = all.filter(j => j.schedule_cron).length;
+  const scheduled = all.filter(j => j.schedule_enabled && j.schedule_cron).length;
   const active = all.filter(j => j.active || j.last_status === 'running').length;
   const failed = all.filter(j => j.last_status === 'failed').length;
 
-  // While any job is running, poll so status updates without a manual reload.
-  useEffect(() => {
-    if (active === 0) return;
-    const t = setInterval(loadJobs, 5000);
-    return () => clearInterval(t);
-  }, [active]);
+  usePolling(refresh, active > 0 ? 5000 : 30000);
 
   const runJob = async (id) => {
     try { await api('POST', `/api/jobs/${id}/run`); showToast('Job started'); loadJobs(); }
@@ -64,10 +62,11 @@ export function Jobs() {
     catch (err) { showToast(err.message, 'error'); }
   };
 
-  const deleteJob = (id) => {
+  const deleteJob = ({ id, name }) => {
     confirmDialog.value = {
-      title: 'Delete Job',
-      message: 'Are you sure you want to delete this job? All run history will also be removed.',
+      title: `Delete ${name}?`,
+      message: 'The job, its schedule and all of its run history will be removed. This cannot be undone.',
+      confirmLabel: 'Delete Job',
       onConfirm: async () => {
         try { await api('DELETE', `/api/jobs/${id}`); showToast('Job deleted'); loadJobs(); }
         catch (err) { showToast(err.message, 'error'); }
@@ -77,19 +76,14 @@ export function Jobs() {
 
   const cloneJob = (j) => { modal.value = { type: 'job', data: { ...j, id: undefined, name: j.name + ' (copy)' } }; };
 
+  const showHistory = (j) => {
+    historyJob.value = { id: j.id, name: j.name };
+    navigate('runs');
+  };
+
   return (
     <>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24 }}>
-        <div>
-          <h1 style={{ fontFamily: 'var(--font-sans)', fontWeight: 700, fontSize: 26, margin: 0, color: 'var(--text-primary)' }}>
-            Jobs
-          </h1>
-          <p style={{ fontFamily: 'var(--font-sans)', fontSize: 14, color: 'var(--text-muted)', margin: '4px 0 0' }}>
-            Configure and monitor your automated rsync synchronization jobs.
-          </p>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <PageHeader title="Jobs" subtitle="Configure and monitor your automated rsync synchronization jobs.">
           {healthy !== null && (
             <span title="Backend health (/api/health)" style={{
               display: 'inline-flex', alignItems: 'center', gap: 6,
@@ -106,21 +100,11 @@ export function Jobs() {
               {healthy ? 'System Healthy' : 'System Degraded'}
             </span>
           )}
-          {!isReadonly() && (
-            <button onClick={() => { page.value = 'create-job'; window.location.hash = '#create-job'; }} style={{
-              padding: '10px 20px', background: 'var(--accent)', border: 'none',
-              borderRadius: 'var(--radius-md)', color: '#fff', fontFamily: 'var(--font-sans)',
-              fontSize: 14, cursor: 'pointer', fontWeight: 600, display: 'flex', alignItems: 'center',
-              gap: 6, boxShadow: 'var(--shadow-sm)',
-            }}>
-              <Icon name="plus" size={14} /> New Job
-            </button>
-          )}
-        </div>
-      </div>
+          {!isReadonly() && <Button onClick={() => navigate('create-job')}><Icon name="plus" size={14} /> New Job</Button>}
+      </PageHeader>
 
       {/* Stats Pills */}
-      <div style={{ display: 'flex', gap: 12, marginBottom: 20 }}>
+      <div class="job-counts">
         {[
           { label: 'Total Jobs', value: totalJobs, color: 'var(--accent-text)', bg: 'var(--accent-light)' },
           { label: 'Scheduled', value: scheduled, color: 'var(--success-text)', bg: 'var(--success-light)' },
@@ -128,7 +112,7 @@ export function Jobs() {
           { label: 'Failed', value: failed, color: 'var(--error-text)', bg: 'var(--error-light)' },
         ].map(s => (
           <div key={s.label} style={{
-            display: 'flex', alignItems: 'center', gap: 10, padding: '12px 20px',
+            display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px',
             background: 'var(--bg-secondary)', borderRadius: 'var(--radius-lg)',
             border: '1px solid var(--border-primary)', boxShadow: 'var(--shadow-sm)',
           }}>
@@ -145,7 +129,7 @@ export function Jobs() {
       {/* Filters & Search */}
       <div style={{
         display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-        marginBottom: 16,
+        flexWrap: 'wrap', gap: 12, marginBottom: 16,
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Icon name="list" size={16} />
@@ -153,7 +137,7 @@ export function Jobs() {
             Showing {filtered.length} of {totalJobs} jobs
           </span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div class="toolbar">
           <label style={{ fontSize: 13, color: 'var(--text-muted)', fontFamily: 'var(--font-sans)' }} for="jobs-sort">Sort by</label>
           <select id="jobs-sort" value={sort} onChange={e => setSort(e.target.value)} style={{
             padding: '8px 10px', background: 'var(--bg-input)', border: '1px solid var(--border-input)',
@@ -169,112 +153,59 @@ export function Jobs() {
       </div>
 
       {/* Table */}
-      <div style={{
-        background: 'var(--bg-secondary)', borderRadius: 'var(--radius-lg)',
-        border: '1px solid var(--border-primary)', overflow: 'hidden', boxShadow: 'var(--shadow-sm)',
-      }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-          <thead>
-            <tr style={{ borderBottom: '1px solid var(--border-primary)' }}>
-              {['Job Name', 'Source / Destination', 'Schedule', 'Last Run', 'Status', 'Actions'].map(h => (
-                <th key={h} style={{
-                  padding: '12px 16px', textAlign: 'left', fontFamily: 'var(--font-sans)',
-                  fontSize: 12, textTransform: 'uppercase', color: 'var(--text-muted)',
-                  fontWeight: 600, letterSpacing: '0.5px',
-                }}>{h}</th>
-              ))}
-            </tr>
-          </thead>
+      <div class="table-card">
+        <table class="data-table">
+          <thead><tr>{COLUMNS.map(h => <th key={h}>{h}</th>)}</tr></thead>
           <tbody>
-            {loading && (jobs.value || []).length === 0 && [0, 1, 2, 3].map(i => (
-              <tr key={`sk-${i}`} style={{ borderBottom: '1px solid var(--border-secondary)' }}>
-                {[0, 1, 2, 3, 4, 5].map(c => (
-                  <td key={c} style={{ padding: '14px 16px' }}>
-                    <div class="skeleton" style={{ height: 14, width: c === 1 ? '90%' : '60%' }} />
-                  </td>
-                ))}
+            {loading && all.length === 0 && [0, 1, 2, 3].map(i => (
+              <tr key={`sk-${i}`}>
+                {COLUMNS.map(c => <td key={c}><div class="skeleton" style={{ height: 14, width: '70%' }} /></td>)}
               </tr>
             ))}
-            {sorted.map(j => {
-              const sched = j.schedule_cron;
-              return (
-                <tr key={j.id} style={{ borderBottom: '1px solid var(--border-secondary)', transition: 'background 0.1s' }}
-                  onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-hover)'}
-                  onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-                  <td style={{ padding: '14px 16px' }}>
-                    <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--text-primary)', fontFamily: 'var(--font-sans)' }}>{j.name}</div>
-                    {j.tags && (
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
-                        {j.tags.split(',').map(t => t.trim()).filter(Boolean).map(t => (
-                          <span key={t} style={{
-                            padding: '1px 8px', borderRadius: 'var(--radius-full)',
-                            fontFamily: 'var(--font-sans)', fontSize: 11,
-                            background: 'var(--accent-light)', color: 'var(--accent-text)',
-                            border: '1px solid var(--accent-border)',
-                          }}>{t}</span>
-                        ))}
-                      </div>
-                    )}
-                  </td>
-                  <td style={{ padding: '14px 16px', fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--text-secondary)' }}>
-                    {j.source} <span style={{ color: 'var(--accent-text)' }}>→</span> {j.destination}
-                  </td>
-                  <td style={{ padding: '14px 16px' }}>
-                    {sched ? (
-                      <span style={{
-                        padding: '3px 10px', borderRadius: 'var(--radius-full)', fontSize: 12,
-                        fontFamily: 'var(--font-sans)', fontWeight: 500,
-                        background: 'var(--accent-light)', color: 'var(--accent-text)',
-                      }}>
-                        {describeCron(sched) || sched}
-                      </span>
-                    ) : (
-                      <span style={{
-                        padding: '3px 10px', borderRadius: 'var(--radius-full)', fontSize: 12,
-                        fontFamily: 'var(--font-sans)', background: 'var(--bg-tertiary)',
-                        color: 'var(--text-muted)',
-                      }}>manual</span>
-                    )}
-                  </td>
-                  <td style={{ padding: '14px 16px', fontFamily: 'var(--font-sans)', fontSize: 13, color: 'var(--text-secondary)' }}>
-                    {timeAgo(j.last_run)}
-                  </td>
-                  <td style={{ padding: '14px 16px' }}><StatusDot status={j.last_status} /></td>
-                  <td style={{ padding: '14px 16px' }}>
-                    <div style={{ display: 'flex', gap: 4 }}>
-                      {isReadonly() ? (
-                        <button onClick={() => { modal.value = { type: 'job', data: j }; }} title="View" aria-label={`View ${j.name}`} style={actionBtn('var(--text-secondary)', 'var(--border-input)')}>
-                          <Icon name="eye" size={14} />
-                        </button>
-                      ) : (
-                        <>
-                          {j.active ? (
-                            <button onClick={() => stopJob(j.id)} title="Stop" aria-label={`Stop ${j.name}`} style={actionBtn('var(--error-text)', 'var(--error-border)')}>
-                              <Icon name="stop" size={14} />
-                            </button>
-                          ) : (
-                            <button onClick={() => runJob(j.id)} title="Run" aria-label={`Run ${j.name}`} style={actionBtn('var(--success-text)', 'var(--success-border)')}>
-                              <Icon name="play" size={14} />
-                            </button>
-                          )}
-                          <button onClick={() => { modal.value = { type: 'job', data: j }; }} title="Edit" aria-label={`Edit ${j.name}`} style={actionBtn('var(--text-secondary)', 'var(--border-input)')}>
-                            <Icon name="edit" size={14} />
-                          </button>
-                          <button onClick={() => cloneJob(j)} title="Clone" aria-label={`Clone ${j.name}`} style={actionBtn('var(--text-secondary)', 'var(--border-input)')}>
-                            <Icon name="clone" size={14} />
-                          </button>
-                          <button onClick={() => deleteJob(j.id)} title="Delete" aria-label={`Delete ${j.name}`} style={actionBtn('var(--error-text)', 'var(--error-border)')}>
-                            <Icon name="delete" size={14} />
-                          </button>
-                        </>
-                      )}
+            {sorted.map(j => (
+              <tr key={j.id}>
+                <td class="cell-title">
+                  {j.name}
+                  {j.tags && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                      {j.tags.split(',').map(t => t.trim()).filter(Boolean).map(t => (
+                        <span key={t} style={{
+                          padding: '1px 8px', borderRadius: 'var(--radius-full)',
+                          fontSize: 12, fontWeight: 400,
+                          background: 'var(--accent-light)', color: 'var(--accent-text)',
+                          border: '1px solid var(--accent-border)',
+                        }}>{t}</span>
+                      ))}
                     </div>
-                  </td>
-                </tr>
-              );
-            })}
+                  )}
+                </td>
+                <td data-label="Source / Destination" class="cell-wide" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+                  {j.source} <span style={{ color: 'var(--accent-text)' }}>→</span> {jobDestination(j)}
+                </td>
+                <td data-label="Schedule"><Schedule job={j} /></td>
+                <td data-label="Last Run" class="nowrap" title={formatDateTime(j.last_run, user.value.timezone)}>{timeAgo(j.last_run)}</td>
+                <td data-label="Status"><StatusDot status={j.last_status || 'never run'} /></td>
+                <td data-label="Actions">
+                  <div class="cell-actions">
+                    {isReadonly() ? (
+                      <Action icon="eye" label="View" job={j} onClick={() => { modal.value = { type: 'job', data: j }; }} />
+                    ) : (
+                      <>
+                        {j.active
+                          ? <Action icon="stop" label="Stop" job={j} color="error" onClick={() => stopJob(j.id)} />
+                          : <Action icon="play" label="Run" job={j} color="success" onClick={() => runJob(j.id)} />}
+                        <Action icon="edit" label="Edit" job={j} onClick={() => { modal.value = { type: 'job', data: j }; }} />
+                        <Action icon="clone" label="Clone" job={j} onClick={() => cloneJob(j)} />
+                      </>
+                    )}
+                    <Action icon="history" label="History" job={j} onClick={() => showHistory(j)} />
+                    {!isReadonly() && <Action icon="delete" label="Delete" job={j} color="error" onClick={() => deleteJob(j)} />}
+                  </div>
+                </td>
+              </tr>
+            ))}
             {!loading && filtered.length === 0 && (
-              <tr><td colSpan="6" style={{ padding: 32, textAlign: 'center', color: 'var(--text-muted)', fontSize: 14, fontFamily: 'var(--font-sans)' }}>
+              <tr><td colSpan={COLUMNS.length} class="cell-empty">
                 {(jobs.value || []).length === 0
                   ? (isReadonly() ? 'No jobs configured yet.' : 'No jobs yet. Use "New Job" to create your first rsync job.')
                   : 'No jobs match your search.'}
@@ -284,15 +215,41 @@ export function Jobs() {
         </table>
       </div>
 
-      {modal.value?.type === 'job' && <JobModal job={modal.value.data} onSaved={loadJobs} />}
+      {modal.value?.type === 'job' && <JobModal job={modal.value.data} readOnly={isReadonly()} onSaved={loadJobs} />}
     </>
   );
 }
 
-function actionBtn(color, borderColor) {
-  return {
-    padding: '6px 8px', background: 'none', border: `1px solid ${borderColor}`,
-    borderRadius: 'var(--radius-sm)', color, cursor: 'pointer',
-    display: 'flex', alignItems: 'center', justifyContent: 'center',
-  };
+function Schedule({ job }) {
+  if (!job.schedule_cron) return <span style={{ color: 'var(--text-muted)' }}>Manual</span>;
+  const description = describeCron(job.schedule_cron);
+  if (!job.schedule_enabled) {
+    return <span style={{ color: 'var(--text-muted)' }} title={job.schedule_cron}>Off ({description})</span>;
+  }
+  return (
+    <span title={job.schedule_cron}>
+      <span style={{
+        display: 'inline-block', padding: '3px 10px', borderRadius: 'var(--radius-md)', fontSize: 12,
+        fontWeight: 500, background: 'var(--accent-light)', color: 'var(--accent-text)',
+      }}>{description}</span>
+      {job.next_run && (
+        <span title={formatDateTime(job.next_run, user.value.timezone)} style={{ display: 'block', marginTop: 4, fontSize: 12, color: 'var(--text-muted)' }}>
+          Next {timeUntil(job.next_run)}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function Action({ icon, label, job, color, onClick }) {
+  return (
+    <button type="button" onClick={onClick} title={label} aria-label={`${label} ${job.name}`} style={{
+      padding: '6px 8px', background: 'none', borderRadius: 'var(--radius-sm)', cursor: 'pointer',
+      border: `1px solid ${color ? `var(--${color}-border)` : 'var(--border-input)'}`,
+      color: color ? `var(--${color}-text)` : 'var(--text-secondary)',
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+    }}>
+      <Icon name={icon} size={14} />
+    </button>
+  );
 }

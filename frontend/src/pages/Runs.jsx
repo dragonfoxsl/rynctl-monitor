@@ -1,149 +1,139 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../lib/api';
-import { formatBytes, formatNumber, timeAgo } from '../lib/utils';
-import { runs, runSearch, expandedLog } from '../lib/store';
+import { failureSummary, formatBytes, formatDateTime, formatDuration, formatNumber, timeAgo } from '../lib/utils';
+import { openLog, runJob, user } from '../lib/store';
+import { usePolling } from '../lib/hooks';
 import { Icon } from '../lib/icons';
+import { Button, PageHeader } from '../components/Button';
+import { LogDialog } from '../components/LogDialog';
 import { StatusBadge } from '../components/StatusBadge';
 import { SearchInput } from '../components/SearchInput';
 import { showToast } from '../components/Toast';
 
+const PAGE_SIZE = 25;
+const COLUMNS = ['Job', 'Run ID', 'Status', 'Started', 'Duration', 'Data', 'Files', 'Log'];
+
 export function Runs() {
-  const [loading, setLoading] = useState(runs.value === null || runs.value === undefined);
+  const [result, setResult] = useState(null);
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('');
+  const [offset, setOffset] = useState(0);
+  const latest = useRef(0);
+  const job = runJob.value;
 
-  // clearLog=false during background polling so an open log viewer stays open
-  const fetchRuns = (clearLog) => api('GET', '/api/runs/recent')
-    .then(r => { runs.value = r || []; if (clearLog) expandedLog.value = null; })
-    .catch(e => showToast(e.message, 'error'))
-    .finally(() => setLoading(false));
-  const loadRuns = () => fetchRuns(true);
-
-  useEffect(() => { loadRuns(); }, []);
-
-  const rq = (runSearch.value || '').toLowerCase();
-  const filtered = (runs.value || []).filter(r => {
-    if (!rq) return true;
-    return (r.job_name || '').toLowerCase().includes(rq) || (r.status || '').toLowerCase().includes(rq);
-  });
-
-  // Poll while any run is still in progress so it resolves without a manual refresh.
-  const anyRunning = (runs.value || []).some(r => r.status === 'running');
-  useEffect(() => {
-    if (!anyRunning) return;
-    const t = setInterval(() => fetchRuns(false), 5000);
-    return () => clearInterval(t);
-  }, [anyRunning]);
-
-  const viewLog = async (id) => {
+  const load = async () => {
+    const query = new URLSearchParams({ limit: PAGE_SIZE, offset });
+    if (search.trim()) query.set('q', search.trim());
+    if (status) query.set('status', status);
+    if (job) query.set('job_id', job.id);
+    // A slow reply must not replace the result of a newer filter.
+    const request = ++latest.current;
     try {
-      const log = await api('GET', `/api/runs/${id}/log`);
-      expandedLog.value = { runId: id, content: typeof log === 'string' ? log : (log?.content || JSON.stringify(log)) };
-    } catch (err) { showToast(err.message, 'error'); }
+      const res = await api('GET', `/api/runs?${query}`);
+      if (request === latest.current) setResult(res);
+    } catch (e) { showToast(e.message, 'error'); }
   };
+
+  useEffect(() => {
+    const timer = setTimeout(load, search ? 250 : 0);
+    return () => clearTimeout(timer);
+  }, [search, status, offset, job?.id]);
+  // Leaving the page ends the single-job view.
+  useEffect(() => () => { runJob.value = null; }, []);
+
+  const runs = result?.runs || [];
+  const total = result?.total || 0;
+  usePolling(load, runs.some(r => r.status === 'running') ? 5000 : 30000);
+
+  const filter = (apply) => (value) => { setOffset(0); apply(value); };
+  const filtered = search.trim() || status || job;
 
   return (
     <>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24, flexWrap: 'wrap', gap: 12 }}>
-        <div>
-          <h1 style={{ fontFamily: 'var(--font-sans)', fontWeight: 700, fontSize: 26, margin: 0, color: 'var(--text-primary)' }}>
-            Run History
-          </h1>
-          <p style={{ fontFamily: 'var(--font-sans)', fontSize: 14, color: 'var(--text-muted)', margin: '4px 0 0' }}>
-            View all rsync job run history and logs.
-          </p>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <SearchInput value={runSearch.value} onInput={v => { runSearch.value = v; }} placeholder="Filter runs..." />
-          <button onClick={loadRuns} style={{
-            display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 16px',
-            background: 'var(--bg-secondary)', border: '1px solid var(--border-input)',
-            borderRadius: 'var(--radius-md)', color: 'var(--text-secondary)',
-            fontFamily: 'var(--font-sans)', fontSize: 13, cursor: 'pointer', fontWeight: 500,
-          }}>
-            <Icon name="refresh" size={14} /> Refresh
-          </button>
-        </div>
+      <PageHeader title="Run History" subtitle={`Times shown in ${user.value.timezone}, the server's time zone.`}>
+        <Button variant="secondary" onClick={load}><Icon name="refresh" size={14} /> Refresh</Button>
+      </PageHeader>
+
+      <div class="toolbar" style={{ marginBottom: 16 }}>
+        <SearchInput value={search} onInput={filter(setSearch)} placeholder="Search by job name..." />
+        <select aria-label="Status" value={status} onChange={e => filter(setStatus)(e.target.value)} style={{
+          padding: '8px 10px', background: 'var(--bg-input)', border: '1px solid var(--border-input)',
+          borderRadius: 'var(--radius-md)', color: 'var(--text-primary)', fontFamily: 'var(--font-sans)', fontSize: 13,
+        }}>
+          <option value="">All statuses</option>
+          <option value="success">Success</option>
+          <option value="failed">Failed</option>
+          <option value="running">Running</option>
+        </select>
+        {job && (
+          <Button variant="secondary" onClick={() => filter(() => { runJob.value = null; })()} aria-label={`Showing ${job.name} only. Show all jobs`}
+            style={{ maxWidth: '100%', whiteSpace: 'normal', fontSize: 13 }}>
+            {job.name} <Icon name="x" size={14} />
+          </Button>
+        )}
       </div>
 
-      <div style={{
-        background: 'var(--bg-secondary)', borderRadius: 'var(--radius-lg)',
-        border: '1px solid var(--border-primary)', overflow: 'hidden', boxShadow: 'var(--shadow-sm)',
-      }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-          <thead>
-            <tr style={{ borderBottom: '1px solid var(--border-primary)' }}>
-              {['Job', 'Run ID', 'Status', 'Started', 'Data', 'Files', 'Log'].map(h => (
-                <th key={h} style={{
-                  padding: '12px 16px', textAlign: 'left', fontFamily: 'var(--font-sans)',
-                  fontSize: 12, textTransform: 'uppercase', color: 'var(--text-muted)',
-                  fontWeight: 600, letterSpacing: '0.5px',
-                }}>{h}</th>
-              ))}
-            </tr>
-          </thead>
+      <div class="table-card">
+        <table class="data-table">
+          <thead><tr>{COLUMNS.map(h => <th key={h}>{h}</th>)}</tr></thead>
           <tbody>
-            {loading && (runs.value || []).length === 0 && [0, 1, 2, 3, 4].map(i => (
-              <tr key={`sk-${i}`} style={{ borderBottom: '1px solid var(--border-secondary)' }}>
-                {[0, 1, 2, 3, 4, 5, 6].map(c => (
-                  <td key={c} style={{ padding: '12px 16px' }}>
-                    <div class="skeleton" style={{ height: 13, width: '70%' }} />
-                  </td>
-                ))}
-              </tr>
+            {!result && [0, 1, 2, 3, 4].map(i => (
+              <tr key={i}>{COLUMNS.map(c => <td key={c}><div class="skeleton" style={{ height: 13, width: '70%' }} /></td>)}</tr>
             ))}
-            {filtered.map(r => (
-              <tr key={r.id} style={{ borderBottom: '1px solid var(--border-secondary)', transition: 'background 0.1s' }}
-                onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-hover)'}
-                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-                <td style={{ padding: '12px 16px', fontFamily: 'var(--font-sans)', fontSize: 14, fontWeight: 500, color: 'var(--text-primary)' }}>{r.job_name || '—'}</td>
-                <td style={{ padding: '12px 16px', fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--text-muted)' }}>#{r.id}</td>
-                <td style={{ padding: '12px 16px' }}><StatusBadge status={r.status} /></td>
-                <td style={{ padding: '12px 16px', fontFamily: 'var(--font-sans)', fontSize: 13, color: 'var(--text-secondary)' }}>{timeAgo(r.started_at)}</td>
-                <td style={{ padding: '12px 16px', fontFamily: 'var(--font-sans)', fontSize: 13, color: 'var(--text-secondary)' }}>{formatBytes(r.bytes_transferred)}</td>
-                <td style={{ padding: '12px 16px', fontFamily: 'var(--font-sans)', fontSize: 13, color: 'var(--text-secondary)' }}>{formatNumber(r.files_transferred)}</td>
-                <td style={{ padding: '12px 16px' }}>
-                  <button onClick={() => viewLog(r.id)} title="View Log" aria-label={`View log for run #${r.id}`} style={{
-                    padding: '6px 8px', background: 'none', border: '1px solid var(--border-input)',
-                    borderRadius: 'var(--radius-sm)', color: 'var(--text-secondary)', cursor: 'pointer',
-                  }}>
-                    <Icon name="eye" size={14} />
-                  </button>
+            {runs.map(r => (
+              <tr key={r.id}>
+                <td class="cell-title">
+                  {r.job_name}
+                  {r.status === 'failed' && (
+                    <div style={{
+                      marginTop: 4, fontSize: 12, fontWeight: 400, lineHeight: 1.5, color: 'var(--error-text)',
+                      display: '-webkit-box', WebkitLineClamp: '2', WebkitBoxOrient: 'vertical', overflow: 'hidden',
+                    }}>{failureSummary(r)}</div>
+                  )}
+                </td>
+                <td data-label="Run ID" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>#{r.id}</td>
+                <td data-label="Status"><StatusBadge status={r.status} /></td>
+                <td data-label="Started" class="nowrap" title={formatDateTime(r.started_at, user.value.timezone)}>
+                  <span>
+                    {timeAgo(r.started_at)}
+                    <span style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)' }}>{formatDateTime(r.started_at, user.value.timezone)}</span>
+                  </span>
+                </td>
+                <td data-label="Duration" class="nowrap">{formatDuration(r.started_at, r.finished_at)}</td>
+                <td data-label="Data" class="nowrap">{formatBytes(r.bytes_transferred)}</td>
+                <td data-label="Files">{formatNumber(r.files_transferred)}</td>
+                <td data-label="Log">
+                  <div class="cell-actions">
+                    <button type="button" onClick={() => { openLog.value = r; }} title="View Log" aria-label={`View log for run #${r.id}`} style={{
+                      padding: '6px 8px', background: 'none', border: '1px solid var(--border-input)',
+                      borderRadius: 'var(--radius-sm)', color: 'var(--text-secondary)', cursor: 'pointer',
+                    }}>
+                      <Icon name="eye" size={14} />
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}
-            {!loading && filtered.length === 0 && (
-              <tr><td colSpan="7" style={{ padding: 32, textAlign: 'center', color: 'var(--text-muted)', fontSize: 14, fontFamily: 'var(--font-sans)' }}>
-                {(runs.value || []).length === 0 ? 'No runs yet. Runs appear here once a job executes.' : 'No runs match your filter.'}
+            {result && runs.length === 0 && (
+              <tr><td colSpan={COLUMNS.length} class="cell-empty">
+                {filtered ? 'No runs match these filters.' : 'No runs yet. Runs appear here once a job executes.'}
               </td></tr>
             )}
           </tbody>
         </table>
       </div>
 
-      {expandedLog.value && (
-        <div style={{
-          marginTop: 16, background: 'var(--bg-secondary)', borderRadius: 'var(--radius-lg)',
-          border: '1px solid var(--border-primary)', overflow: 'hidden', boxShadow: 'var(--shadow-sm)',
-        }}>
-          <div style={{
-            padding: '12px 20px', borderBottom: '1px solid var(--border-primary)',
-            display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-          }}>
-            <span style={{ fontFamily: 'var(--font-sans)', fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
-              Log — Run #{expandedLog.value.runId}
-            </span>
-            <button onClick={() => { expandedLog.value = null; }} aria-label="Close log" style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
-              <Icon name="x" />
-            </button>
-          </div>
-          <pre style={{
-            margin: 0, padding: '16px 20px', background: 'var(--bg-code)',
-            fontFamily: 'var(--font-mono)', fontSize: 12, color: '#94A3B8',
-            maxHeight: 400, overflow: 'auto', whiteSpace: 'pre-wrap',
-          }}>
-            {expandedLog.value.content || 'No log content available.'}
-          </pre>
-        </div>
+      {total > 0 && (
+        <nav aria-label="Pages" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginTop: 16, fontFamily: 'var(--font-sans)', fontSize: 13, color: 'var(--text-muted)' }}>
+          <span>{runs.length ? `${offset + 1}–${offset + runs.length}` : 0} of {formatNumber(total)} runs</span>
+          <span style={{ display: 'flex', gap: 8 }}>
+            <Button variant="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Newer</Button>
+            <Button variant="secondary" disabled={offset + runs.length >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>Older</Button>
+          </span>
+        </nav>
       )}
+
+      {openLog.value && <LogDialog run={runs.find(r => r.id === openLog.value.id) || openLog.value} />}
     </>
   );
 }

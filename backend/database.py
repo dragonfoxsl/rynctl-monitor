@@ -92,10 +92,19 @@ def get_db() -> sqlite3.Connection:
     return conn
 
 
+def private_file(path: Path) -> None:
+    """Create or restrict a file so only the app's user can read it."""
+    path.touch(mode=0o600)
+    path.chmod(0o600)
+
+
 def init_db():
     """Create tables and seed the default admin user if needed."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    # Databases hold password hashes. SQLite gives its sidecar files the same mode.
+    for path in (DB_PATH, *DATA_DIR.glob("rynctl.db-*"), *DATA_DIR.glob("rynctl_pre_restore_*.db")):
+        private_file(path)
 
     conn = get_db()
     try:

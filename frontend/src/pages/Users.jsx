@@ -1,20 +1,22 @@
 import { useEffect } from 'preact/hooks';
 import { api } from '../lib/api';
 import { timeAgo } from '../lib/utils';
-import { users, modal, confirmDialog, isAdmin } from '../lib/store';
+import { users, modal, confirmDialog, user as me } from '../lib/store';
 import { Icon } from '../lib/icons';
+import { Button, PageHeader } from '../components/Button';
 import { UserModal } from '../components/UserModal';
 import { showToast } from '../components/Toast';
 
 export function Users() {
   const loadUsers = () => api('GET', '/api/users').then(u => { users.value = u || []; }).catch(e => showToast(e.message, 'error'));
 
-  useEffect(() => { if (isAdmin()) loadUsers(); }, []);
+  useEffect(() => { loadUsers(); }, []);
 
-  const deleteUser = (id) => {
+  const deleteUser = ({ id, username }) => {
     confirmDialog.value = {
-      title: 'Delete User',
-      message: 'Are you sure you want to delete this user? This cannot be undone.',
+      title: `Delete ${username}?`,
+      message: 'They will be signed out and lose access. Jobs they created are kept. This cannot be undone.',
+      confirmLabel: 'Delete User',
       onConfirm: async () => {
         try { await api('DELETE', `/api/users/${id}`); showToast('User deleted'); loadUsers(); }
         catch (err) { showToast(err.message, 'error'); }
@@ -28,54 +30,24 @@ export function Users() {
     readonly: { bg: 'var(--bg-tertiary)', color: 'var(--text-muted)', border: 'var(--border-primary)' },
   };
 
-  const avatarColors = ['#3B82F6', '#8B5CF6', '#22C55E', '#F59E0B', '#EF4444', '#06B6D4'];
+  const avatarColors = ['#2563EB', '#7C3AED', '#15803D', '#B45309', '#DC2626', '#0E7490'];
 
   return (
     <>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 28 }}>
-        <div>
-          <h1 style={{ fontFamily: 'var(--font-sans)', fontWeight: 700, fontSize: 26, margin: 0, color: 'var(--text-primary)' }}>
-            User Management
-          </h1>
-          <p style={{ fontFamily: 'var(--font-sans)', fontSize: 14, color: 'var(--text-muted)', margin: '4px 0 0' }}>
-            Manage administrative access and role-based permissions.
-          </p>
-        </div>
-        <button onClick={() => { modal.value = { type: 'user', data: null }; }} style={{
-          padding: '10px 20px', background: 'var(--accent)', border: 'none',
-          borderRadius: 'var(--radius-md)', color: '#fff', fontFamily: 'var(--font-sans)',
-          fontSize: 14, cursor: 'pointer', fontWeight: 600, display: 'flex', alignItems: 'center',
-          gap: 6, boxShadow: 'var(--shadow-sm)',
-        }}>
-          <Icon name="plus" size={14} /> Add New User
-        </button>
-      </div>
+      <PageHeader title="User Management" subtitle="Manage who can sign in and what they can do.">
+        <Button onClick={() => { modal.value = { type: 'user', data: null }; }}><Icon name="plus" size={14} /> Add New User</Button>
+      </PageHeader>
 
-      <div style={{
-        background: 'var(--bg-secondary)', borderRadius: 'var(--radius-lg)',
-        border: '1px solid var(--border-primary)', overflow: 'hidden', boxShadow: 'var(--shadow-sm)',
-      }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-          <thead>
-            <tr style={{ borderBottom: '1px solid var(--border-primary)' }}>
-              {['User Profile', 'Role', 'Last Activity', 'Actions'].map(h => (
-                <th key={h} style={{
-                  padding: '12px 16px', textAlign: 'left', fontFamily: 'var(--font-sans)',
-                  fontSize: 12, textTransform: 'uppercase', color: 'var(--text-muted)',
-                  fontWeight: 600, letterSpacing: '0.5px',
-                }}>{h}</th>
-              ))}
-            </tr>
-          </thead>
+      <div class="table-card">
+        <table class="data-table">
+          <thead><tr>{['User Profile', 'Role', 'Last Activity', 'Actions'].map(h => <th key={h}>{h}</th>)}</tr></thead>
           <tbody>
             {(users.value || []).map((u, i) => {
               const rb = roleBadge[u.role] || roleBadge.readonly;
               const color = avatarColors[i % avatarColors.length];
               return (
-                <tr key={u.id} style={{ borderBottom: '1px solid var(--border-secondary)', transition: 'background 0.1s' }}
-                  onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-hover)'}
-                  onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-                  <td style={{ padding: '14px 16px' }}>
+                <tr key={u.id}>
+                  <td class="cell-title">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                       <div style={{
                         width: 36, height: 36, borderRadius: '50%', background: color,
@@ -90,7 +62,7 @@ export function Users() {
                       </div>
                     </div>
                   </td>
-                  <td style={{ padding: '14px 16px' }}>
+                  <td data-label="Role">
                     <span style={{
                       display: 'inline-block', padding: '3px 12px', borderRadius: 'var(--radius-full)',
                       fontSize: 12, fontFamily: 'var(--font-sans)', fontWeight: 500,
@@ -98,26 +70,26 @@ export function Users() {
                       textTransform: 'capitalize',
                     }}>{u.role}</span>
                   </td>
-                  <td style={{ padding: '14px 16px', fontFamily: 'var(--font-sans)', fontSize: 13, color: 'var(--text-secondary)' }}>
+                  <td data-label="Last Activity">
                     {timeAgo(u.last_login) || '—'}
                   </td>
-                  <td style={{ padding: '14px 16px' }}>
-                    <div style={{ display: 'flex', gap: 4 }}>
+                  <td data-label="Actions">
+                    <div class="cell-actions">
                       <button onClick={() => { modal.value = { type: 'user', data: u }; }} title="Edit" aria-label={`Edit user ${u.username}`} style={{
                         padding: '6px 8px', background: 'none', border: '1px solid var(--border-input)',
                         borderRadius: 'var(--radius-sm)', color: 'var(--text-secondary)', cursor: 'pointer',
                       }}><Icon name="edit" size={14} /></button>
-                      <button onClick={() => deleteUser(u.id)} title="Delete" aria-label={`Delete user ${u.username}`} style={{
+                      {u.id !== me.value.id && <button onClick={() => deleteUser(u)} title="Delete" aria-label={`Delete user ${u.username}`} style={{
                         padding: '6px 8px', background: 'none', border: '1px solid var(--error-border)',
                         borderRadius: 'var(--radius-sm)', color: 'var(--error-text)', cursor: 'pointer',
-                      }}><Icon name="delete" size={14} /></button>
+                      }}><Icon name="delete" size={14} /></button>}
                     </div>
                   </td>
                 </tr>
               );
             })}
             {(!users.value || users.value.length === 0) && (
-              <tr><td colSpan="4" style={{ padding: 32, textAlign: 'center', color: 'var(--text-muted)', fontSize: 14, fontFamily: 'var(--font-sans)' }}>
+              <tr><td colSpan="4" class="cell-empty">
                 No users
               </td></tr>
             )}

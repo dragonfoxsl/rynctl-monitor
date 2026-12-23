@@ -2,22 +2,35 @@
 Prometheus-compatible metrics endpoint.
 """
 
-from fastapi import APIRouter
+import secrets
+
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 
-from backend.config import METRICS_ENABLED
+from backend.config import METRICS_ENABLED, METRICS_TOKEN
 from backend.database import get_db
 from backend.metrics import metrics
+from backend.security import get_current_user
 
 router = APIRouter(tags=["metrics"])
 
 
+def _may_read_metrics(request: Request) -> bool:
+    expected = f"Bearer {METRICS_TOKEN}"
+    provided = request.headers.get("Authorization", "")
+    if METRICS_TOKEN and secrets.compare_digest(provided.encode(), expected.encode()):
+        return True
+    return get_current_user(request) is not None
+
+
 @router.get("/metrics")
 @router.get("/api/metrics")
-async def prometheus_metrics():
-    """Return metrics in Prometheus text exposition format."""
+async def prometheus_metrics(request: Request):
+    """Return metrics in Prometheus text format to a signed-in user or a RYNCTL_METRICS_TOKEN holder."""
     if not METRICS_ENABLED:
         return PlainTextResponse("# Metrics disabled\n", status_code=404)
+    if not _may_read_metrics(request):
+        raise HTTPException(status_code=401, detail="Sign in or send the metrics token")
 
     # Refresh DB-derived gauges
     try:

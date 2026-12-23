@@ -9,6 +9,7 @@ import shlex
 from fastapi import APIRouter, HTTPException, Request
 
 from backend.database import get_db, log_audit
+from backend.models import CrontabImportRequest
 from backend.scheduler import schedule_job
 from backend.security import require_auth, require_role
 from backend.validation import validate_cron_expression, validate_job_payload
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 @router.get("/crontab")
-async def crontab(request: Request):
+def crontab(request: Request):
     """Scan the system crontab for lines containing 'rsync'."""
     require_auth(request)
     try:
@@ -42,15 +43,17 @@ async def crontab(request: Request):
 
 
 @router.post("/crontab/import")
-async def import_crontab_entry(request: Request):
+def import_crontab_entry(payload: CrontabImportRequest, request: Request):
     """Import a single rsync crontab line as a job."""
     user = require_role(request, "admin", "rsync")
-    body = await request.json()
-    entry = (body.get("entry") or "").strip()
+    entry = payload.entry
     if not entry:
         raise HTTPException(status_code=400, detail="'entry' is required")
 
-    parts = shlex.split(entry)
+    try:
+        parts = shlex.split(entry)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Entry could not be read: {exc}") from exc
     if len(parts) < 7 or "rsync" not in parts:
         raise HTTPException(status_code=400, detail="Entry does not look like a cron rsync command")
 

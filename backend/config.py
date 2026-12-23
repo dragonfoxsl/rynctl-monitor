@@ -56,6 +56,8 @@ BROWSE_ROOTS = [
 JOB_TIMEOUT_SECS = int(os.environ.get("RYNCTL_JOB_TIMEOUT", 0))  # 0 = disabled
 RUN_RETENTION_DAYS = int(os.environ.get("RYNCTL_RUN_RETENTION_DAYS", 0))  # 0 = keep forever
 MAX_CONCURRENT_JOBS = max(int(os.environ.get("RYNCTL_MAX_CONCURRENT_JOBS", 2)), 1)
+# A scheduled run that starts late still runs within this window; after it, the run is recorded as missed
+SCHEDULE_GRACE_SECS = max(int(os.environ.get("RYNCTL_SCHEDULE_GRACE_MINUTES", 60)), 1) * 60
 WEBHOOK_URL = os.environ.get("RYNCTL_WEBHOOK_URL", "")          # POST on failure
 WEBHOOK_EVENTS = os.environ.get("RYNCTL_WEBHOOK_EVENTS", "failure")  # failure,success,all
 
@@ -63,6 +65,8 @@ WEBHOOK_EVENTS = os.environ.get("RYNCTL_WEBHOOK_EVENTS", "failure")  # failure,s
 # Metrics
 # ---------------------------------------------------------------------------
 METRICS_ENABLED = os.environ.get("RYNCTL_METRICS", "true").lower() in ("1", "true", "yes")
+# Lets a Prometheus server read metrics without a user session
+METRICS_TOKEN = os.environ.get("RYNCTL_METRICS_TOKEN", "").strip()
 
 # ---------------------------------------------------------------------------
 # Refuse credentials that would make a network-exposed first start unsafe.

@@ -73,6 +73,12 @@ def validate_cron_expression(expr: str) -> str:
     return value
 
 
+def validate_schedule(enabled: int, expr: str) -> None:
+    """A schedule that is on but has no times would never run, so refuse it."""
+    if enabled and not expr:
+        raise HTTPException(status_code=400, detail="Enter a cron expression, or turn the schedule off")
+
+
 # rsync options that let a job execute arbitrary commands (locally or on the
 # remote). The app supplies its own -e/ssh transport from ssh_port/ssh_key, so
 # users must never inject these via the flags or custom_flags fields.

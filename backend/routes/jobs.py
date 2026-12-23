@@ -12,9 +12,9 @@ from backend.database import get_db, log_audit
 from backend.job_runner import enqueue_job, queued_jobs, release_job_deletion, reserve_job_deletion, stop_job
 from backend.models import JobPayload
 from backend.rsync import build_rsync_command
-from backend.scheduler import schedule_job, unschedule_job
+from backend.scheduler import next_runs, schedule_job, unschedule_job
 from backend.security import require_auth, require_role
-from backend.validation import validate_cron_expression, validate_job_payload
+from backend.validation import validate_cron_expression, validate_job_payload, validate_schedule
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
@@ -30,6 +30,10 @@ _UPDATABLE = [
 async def list_jobs(request: Request, tag: str = None):
     """List all jobs. Optionally filter by tag."""
     require_auth(request)
+    # Read before opening a connection: a restore holds the runner lock while it
+    # waits for open connections to close.
+    active = set(queued_jobs())
+    upcoming = next_runs()
     conn = get_db()
     try:
         rows = conn.execute("""
@@ -40,8 +44,9 @@ async def list_jobs(request: Request, tag: str = None):
                    (SELECT COALESCE(SUM(bytes_transferred), 0) FROM job_runs WHERE job_id = j.id) AS total_data
             FROM jobs j ORDER BY j.id DESC
         """).fetchall()
-        active = set(queued_jobs())
-        result = [{**dict(r), "active": r["id"] in active} for r in rows]
+        result = [
+            {**dict(r), "active": r["id"] in active, "next_run": upcoming.get(r["id"])} for r in rows
+        ]
 
         # Filter by tag if specified
         if tag:
@@ -82,6 +87,7 @@ async def create_job(payload: JobPayload, request: Request):
     for f in ["name", "source", "destination"]:
         if not body.get(f):
             raise HTTPException(status_code=400, detail=f"'{f}' is required")
+    validate_schedule(body["schedule_enabled"], body["schedule_cron"])
 
     conn = get_db()
     try:
@@ -105,12 +111,12 @@ async def create_job(payload: JobPayload, request: Request):
         conn.commit()
         job_id = cur.lastrowid
 
-        if body.get("schedule_enabled") and body.get("schedule_cron"):
-            schedule_job(job_id, body["schedule_cron"])
-
         job = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     finally:
         conn.close()
+
+    if job["schedule_enabled"] and job["schedule_cron"]:
+        schedule_job(job_id, job["schedule_cron"])
 
     log_audit(user, "job_create", "job", str(job_id), f"Created job '{body['name']}'")
     return dict(job)
@@ -143,6 +149,10 @@ async def update_job(job_id: int, payload: JobPayload, request: Request):
         existing = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
         if not existing:
             raise HTTPException(status_code=404, detail="Job not found")
+        sched_enabled = body.get("schedule_enabled", existing["schedule_enabled"])
+        sched_cron = body.get("schedule_cron", existing["schedule_cron"])
+        if {"schedule_enabled", "schedule_cron"} & body.keys():
+            validate_schedule(sched_enabled, sched_cron)
 
         sets = []
         vals = []
@@ -157,8 +167,6 @@ async def update_job(job_id: int, payload: JobPayload, request: Request):
             conn.execute(f"UPDATE jobs SET {', '.join(sets)} WHERE id = ?", vals)
             conn.commit()
 
-        sched_enabled = body.get("schedule_enabled", existing["schedule_enabled"])
-        sched_cron = body.get("schedule_cron", existing["schedule_cron"])
         job = dict(conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone())
     finally:
         conn.close()

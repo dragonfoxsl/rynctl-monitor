@@ -10,7 +10,6 @@ import shlex
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from backend.config import JOB_TIMEOUT_SECS
 from backend.database import get_db, log_audit
 from backend.models import BrowseRequest, JobsImportRequest, SSHTestRequest
 from backend.security import require_auth, require_role
@@ -60,14 +59,29 @@ async def import_jobs(payload: JobsImportRequest, request: Request):
     user = require_role(request, "admin")
     jobs_data = payload.jobs
 
+    # Check everything before saving anything, and start schedules only once the
+    # jobs are saved. A refused import must not leave a schedule behind.
+    checked = []
+    for job_payload in jobs_data:
+        j = job_payload.model_dump()
+        name = j["name"] or ""
+        try:
+            j["schedule_cron"] = validate_cron_expression(j["schedule_cron"])
+        except HTTPException as exc:
+            raise HTTPException(status_code=400, detail=f"Job '{name}': {exc.detail}") from exc
+        # Older exports can hold a schedule that is on but has no times.
+        if not j["schedule_cron"]:
+            j["schedule_enabled"] = 0
+        checked.append(j)
+
     conn = get_db()
+    schedules = []
     created = 0
     skipped = 0
     try:
-        for job_payload in jobs_data:
-            j = job_payload.model_dump()
-            name = j.get("name", "").strip()
-            if not name or not j.get("source") or not j.get("destination"):
+        for j in checked:
+            name = j["name"]
+            if not name or not j["source"] or not j["destination"]:
                 skipped += 1
                 continue
 
@@ -77,37 +91,34 @@ async def import_jobs(payload: JobsImportRequest, request: Request):
                 skipped += 1
                 continue
 
-            j["schedule_cron"] = validate_cron_expression(j.get("schedule_cron", ""))
             # Skip jobs carrying unsafe ssh_port/flags rather than aborting the batch
             try:
                 validate_job_payload(j)
             except HTTPException:
                 skipped += 1
                 continue
-            conn.execute(
+            cur = conn.execute(
                 """INSERT INTO jobs (name, source, destination, remote_host, ssh_port, ssh_key,
                        flags, exclude_patterns, bandwidth_limit, custom_flags, tags,
                        schedule_cron, schedule_enabled, retry_max, retry_delay, max_runtime, created_by)
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
-                    name, j["source"], j["destination"],
-                    j.get("remote_host", ""), j.get("ssh_port", ""),
-                    j.get("ssh_key", ""), j.get("flags", "-avh"),
-                    j.get("exclude_patterns", ""), j.get("bandwidth_limit", ""),
-                    j.get("custom_flags", ""), j.get("tags", ""),
-                    j.get("schedule_cron", ""), j.get("schedule_enabled", 0),
-                    j.get("retry_max", 0), j.get("retry_delay", 30),
-                    j.get("max_runtime", JOB_TIMEOUT_SECS), user["id"],
+                    name, j["source"], j["destination"], j["remote_host"], j["ssh_port"], j["ssh_key"],
+                    j["flags"], j["exclude_patterns"], j["bandwidth_limit"], j["custom_flags"], j["tags"],
+                    j["schedule_cron"], j["schedule_enabled"], j["retry_max"], j["retry_delay"],
+                    j["max_runtime"], user["id"],
                 ),
             )
-            job_id = conn.execute("SELECT last_insert_rowid() AS id").fetchone()["id"]
-            if j.get("schedule_enabled") and j.get("schedule_cron"):
-                schedule_job(job_id, j["schedule_cron"])
+            if j["schedule_enabled"]:
+                schedules.append((cur.lastrowid, j["schedule_cron"]))
             created += 1
 
         conn.commit()
     finally:
         conn.close()
+
+    for job_id, cron in schedules:
+        schedule_job(job_id, cron)
 
     log_audit(user, "jobs_import", details=f"Imported {created}, skipped {skipped}")
     return {"ok": True, "created": created, "skipped": skipped}
@@ -118,9 +129,10 @@ async def import_jobs(payload: JobsImportRequest, request: Request):
 # ---------------------------------------------------------------------------
 
 @router.post("/ssh/test")
-async def test_ssh(payload: SSHTestRequest, request: Request):
+def test_ssh(payload: SSHTestRequest, request: Request):
     """
-    Test SSH connectivity to a remote host.
+    Test SSH connectivity to a remote host. Not async, so a slow server only holds
+    up its own worker thread instead of the whole app.
     Expects { host, port?, key? } — runs `ssh -o ConnectTimeout=5 host echo ok`.
     """
     require_role(request, "admin", "rsync")
@@ -163,7 +175,7 @@ async def test_ssh(payload: SSHTestRequest, request: Request):
 # ---------------------------------------------------------------------------
 
 @router.post("/browse")
-async def browse_path(payload: BrowseRequest, request: Request):
+def browse_path(payload: BrowseRequest, request: Request):
     """
     List directory contents for the file browser.
     Expects { path, host?, port?, key? }.
