@@ -1,5 +1,6 @@
 # Stage 1: Build frontend with Vite + Preact
-FROM node:20-slim AS frontend
+# Built on the host's own platform: the output is the same for every architecture.
+FROM --platform=$BUILDPLATFORM node:24-slim AS frontend
 WORKDIR /build
 COPY frontend/package.json frontend/package-lock.json* ./
 RUN npm ci --legacy-peer-deps

@@ -24,6 +24,10 @@ const inputStyle = {
   boxSizing: 'border-box',
 };
 
+const noteStyle = { fontFamily: 'var(--font-sans)', fontSize: 13, lineHeight: 1.6, color: 'var(--text-muted)', margin: '0 0 16px' };
+
+const EVENT_LABELS = { failure: 'Failures and warnings', success: 'Successful runs', all: 'Everything' };
+
 /** Offer a blob as a file download. */
 function download(blob, name) {
   const url = URL.createObjectURL(blob);
@@ -143,7 +147,62 @@ function ImportExport() {
   );
 }
 
+function Alerts() {
+  const [channels, setChannels] = useState(null);
+  const [testing, setTesting] = useState(false);
+  const [results, setResults] = useState({});
+
+  useEffect(() => {
+    api('GET', '/api/notifications').then(setChannels).catch(e => showToast(e.message, 'error'));
+  }, []);
+
+  const test = async () => {
+    setTesting(true); setResults({});
+    try {
+      const sent = await api('POST', '/api/notifications/test');
+      setResults(Object.fromEntries(sent.map(r => [r.channel, r])));
+    } catch (err) { showToast(err.message, 'error'); }
+    setTesting(false);
+  };
+
+  return (
+    <div style={sectionStyle}>
+      <SectionHeader icon="bell" title="Alerts" />
+      {channels?.length === 0 && (
+        <p style={{ ...noteStyle, margin: 0 }}>
+          No alert channels are set up, so nobody is told when a job fails. Add Slack, Discord, Telegram, email, or a
+          webhook in the app's environment settings, then restart it.
+        </p>
+      )}
+      {channels?.length > 0 && (
+        <>
+          <ul aria-live="polite" style={{ listStyle: 'none', margin: '0 0 16px', padding: 0, fontFamily: 'var(--font-sans)', fontSize: 14 }}>
+            {channels.map(({ channel, events }) => (
+              <li key={channel} style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', padding: '10px 0', borderBottom: '1px solid var(--border-primary)' }}>
+                <span style={{ fontWeight: 500, color: 'var(--text-primary)', minWidth: 90 }}>{channel}</span>
+                <span style={{ color: 'var(--text-muted)' }}>{EVENT_LABELS[events] || events}</span>
+                {results[channel] && (
+                  <span style={{ color: results[channel].ok ? 'var(--success-text)' : 'var(--error-text)' }}>
+                    {results[channel].ok ? 'Test sent' : results[channel].error}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          <Button onClick={test} disabled={testing}>{testing ? 'Sending...' : 'Send Test Alert'}</Button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function BackupRestore() {
+  const [auto, setAuto] = useState(null);
+
+  useEffect(() => {
+    api('GET', '/api/backup/auto').then(setAuto).catch(e => showToast(e.message, 'error'));
+  }, []);
+
   const downloadBackup = async () => {
     try {
       const res = await send('GET', '/api/backup/download');
@@ -177,6 +236,18 @@ function BackupRestore() {
       <p style={{ fontFamily: 'var(--font-sans)', fontSize: 13, color: 'var(--text-muted)', margin: '0 0 16px' }}>
         Download a snapshot of the SQLite database or restore from a previous backup.
       </p>
+      {auto && (
+        <p style={noteStyle}>
+          {auto.keep === 0 ? 'Automatic backups are off.' : (
+            <>
+              Automatic backup: daily, keeping {auto.keep} in <code style={{ fontFamily: 'var(--font-mono)', fontSize: 12, overflowWrap: 'anywhere' }}>{auto.directory}</code>.{' '}
+              {auto.latest
+                ? <span title={formatDateTime(auto.latest, user.value.timezone)}>Last one {timeAgo(auto.latest)}.</span>
+                : 'None made yet.'}
+            </>
+          )}
+        </p>
+      )}
       <div class="page-actions">
         <Button onClick={downloadBackup}>
           <Icon name="download" size={14} /> Download Backup
@@ -276,8 +347,9 @@ function AuditLog() {
 export function Settings() {
   return (
     <>
-      <PageHeader title="System Settings" subtitle="Check system health, test SSH, move jobs, and back up the database." />
+      <PageHeader title="System Settings" subtitle="Check system health and alerts, test SSH, move jobs, and back up the database." />
       <HealthCheck />
+      <Alerts />
       <SshTest />
       <ImportExport />
       <BackupRestore />

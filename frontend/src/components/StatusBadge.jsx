@@ -32,3 +32,14 @@ export function StatusDot({ status }) {
     </span>
   );
 }
+
+/** Marks a run that only reported what it would change. */
+export function DryRunTag() {
+  return (
+    <span style={{
+      display: 'inline-block', marginLeft: 8, padding: '1px 8px', borderRadius: 'var(--radius-full)', whiteSpace: 'nowrap',
+      fontSize: 12, fontWeight: 400, fontFamily: 'var(--font-sans)',
+      background: 'var(--bg-tertiary)', color: 'var(--text-secondary)', border: '1px solid var(--border-input)',
+    }}>Dry run</span>
+  );
+}

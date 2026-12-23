@@ -26,11 +26,16 @@ from backend.time_utils import format_db_timestamp, parse_db_timestamp, utc_now
 
 logger = logging.getLogger(__name__)
 
+DRY_RUN = "dry-run"
+
 # Queue items are (job_id, source, attempt). job_id == -1 is the shutdown sentinel.
 _queue: queue.Queue[tuple[int, str, int]] = queue.Queue()
 _queued_job_ids: set[int] = set()
 _running_job_ids: set[int] = set()
 _retry_timers: dict[int, threading.Timer] = {}
+_dry_run_job_ids: set[int] = set()
+# Real runs that came due during a dry run of the same job, with what triggered them.
+_after_dry_run: dict[int, str] = {}
 _lock = threading.RLock()
 _stop_event = threading.Event()
 _worker_threads: list[threading.Thread] = []
@@ -68,14 +73,30 @@ def stop_runner():
 
 
 def enqueue_job(job_id: int, source: str = "manual", attempt: int = 1) -> str:
+    """Queue a job once. The source "dry-run" only reports what a run would change."""
     with _lock:
+        if job_id in _dry_run_job_ids and source != DRY_RUN:
+            # A dry run must not make a scheduled backup disappear.
+            _after_dry_run[job_id] = source
+            return "enqueued"
         if job_has_running_run(job_id):
             return "running"
         if job_id in _queued_job_ids:
             return "queued"
         _queued_job_ids.add(job_id)
+        if source == DRY_RUN:
+            _dry_run_job_ids.add(job_id)
         _queue.put((job_id, source, attempt))
         return "enqueued"
+
+
+def _release(job_id: int) -> None:
+    """Free a job for its next run, starting one that was waiting for a dry run to end."""
+    _queued_job_ids.discard(job_id)
+    _dry_run_job_ids.discard(job_id)
+    waiting = _after_dry_run.pop(job_id, None)
+    if waiting:
+        enqueue_job(job_id, waiting)
 
 
 def _remove_from_queue(job_id: int) -> bool:
@@ -98,8 +119,8 @@ def stop_job(job_id: int) -> str:
         if timer:
             timer.cancel()
         if timer or _remove_from_queue(job_id):
-            _queued_job_ids.discard(job_id)
             _forget_retry(job_id)
+            _release(job_id)
             return "cancelled"
         # A worker has dequeued the job but not marked it running yet.
         if job_id in _queued_job_ids:
@@ -215,7 +236,7 @@ def _worker_loop():
             _running_job_ids.add(job_id)
         try:
             logger.info("Dequeued job %d from %s trigger (attempt %d)", job_id, source, attempt)
-            retry = run_rsync_job(job_id, attempt)
+            retry = run_rsync_job(job_id, attempt, dry_run=source == DRY_RUN)
         except Exception:
             logger.exception("Unhandled job runner exception for job %d", job_id)
         finally:
@@ -224,6 +245,6 @@ def _worker_loop():
                 if isinstance(retry, RetryScheduled) and not stop_requested(job_id):
                     _schedule_retry(job_id, retry.attempt, retry.delay)
                 else:
-                    _queued_job_ids.discard(job_id)
-                clear_stop(job_id)
+                    clear_stop(job_id)
+                    _release(job_id)
             _queue.task_done()

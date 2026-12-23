@@ -30,6 +30,8 @@ def app_ctx(monkeypatch, tmp_path):
     monkeypatch.setenv("RYNCTL_ADMIN_PASSWORD", "TestAdmin123!")
     monkeypatch.setenv("RYNCTL_RATE_LIMIT_RPM", "10000")
     monkeypatch.setenv("RYNCTL_BROWSE_ROOTS", str(browse_root))
+    # The first copy is made in the background at startup, which would race the tests.
+    monkeypatch.setenv("RYNCTL_BACKUP_KEEP", "0")
 
     app_module, database, security, rsync, job_runner = _fresh_backend_import()
     with TestClient(app_module.app) as client:

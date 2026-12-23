@@ -35,13 +35,15 @@ A self-hosted web UI for managing, scheduling, and monitoring rsync jobs on Linu
 - **Crontab import** — scan the system crontab for existing rsync entries and import them as jobs
 - **Retry on failure** — configure automatic retries with configurable delay per job
 - **Stop button** — stop a running job, or cancel one that is queued or waiting to retry
-- **Webhook notifications** — POST to a URL on job failure, success, or both
+- **Alerts** — Slack, Discord, Telegram, email, or a JSON webhook when a job fails, with a test button
+- **Quiet-job alerts** — be told when a job has had no successful run for a number of days, even if its schedule is off
+- **Dry run** — see what a job would copy and delete before running it
 - **Prometheus metrics** — scrape job run counts and durations from `/api/metrics` with a token
 - **Works on phones** — every page, including the job form, fits small screens
 - **Role-based access** — three roles: `admin` (full control), `rsync` (run/create jobs), `readonly` (view only)
 - **Audit log** — every action (login, job create, run, delete) is logged with user and timestamp
 - **Rate limiting** — configurable requests-per-minute limit to protect the API
-- **Backup & restore** — export/import the SQLite database via the API
+- **Backup & restore** — daily automatic copies of the database, plus download and restore
 - **Session management** — token-based sessions with CSRF protection and automatic expiry cleanup
 - **Brotli/Gzip compression** — pre-compressed frontend assets served automatically
 
@@ -117,6 +119,8 @@ docker run -d -p 8080:8080 \
   ghcr.io/dragonfoxsl/rynctl-monitor:latest
 ```
 
+The image runs on x86-64 and, from v0.2.0, on ARM64 (64-bit Raspberry Pi OS, AWS Graviton).
+
 ### Docker build (manual)
 
 ```bash
@@ -129,7 +133,7 @@ docker run -d -p 8080:8080 \
   rynctl-monitor
 ```
 
-The Dockerfile uses a two-stage build: Node 20 builds the Preact frontend with Vite, then the production image is based on Python 3.12-slim with rsync, openssh-client, and cron installed. The app process runs as the unprivileged `rynctl` user after the entrypoint prepares writable directories.
+The Dockerfile uses a two-stage build: Node 24 builds the Preact frontend with Vite, then the production image is based on Python 3.12-slim with rsync, openssh-client, and cron installed. The app process runs as the unprivileged `rynctl` user after the entrypoint prepares writable directories.
 
 ---
 
@@ -138,7 +142,7 @@ The Dockerfile uses a two-stage build: Node 20 builds the Preact frontend with V
 ### Prerequisites
 
 - Python 3.10+
-- Node.js 18+ (for frontend builds)
+- Node.js 22+ (for frontend builds)
 - rsync and openssh-client on the host
 
 ### Backend
@@ -220,6 +224,17 @@ uppercase, lowercase, and a number.
 | `RYNCTL_RUN_RETENTION_DAYS` | `0` | Prune job runs and their log files older than N days (0 = keep forever) |
 | `RYNCTL_WEBHOOK_URL` | *(empty)* | URL to POST when a job finishes (leave empty to disable) |
 | `RYNCTL_WEBHOOK_EVENTS` | `failure` | Which events trigger the webhook: `failure`, `success`, or `all`. Missed and interrupted runs count as failures |
+| `RYNCTL_NOTIFY_EVENTS` | `failure` | Which events go to chat and email: `failure`, `success`, or `all` |
+| `RYNCTL_SLACK_WEBHOOK_URL` | *(empty)* | Slack incoming webhook URL |
+| `RYNCTL_DISCORD_WEBHOOK_URL` | *(empty)* | Discord channel webhook URL |
+| `RYNCTL_TELEGRAM_BOT_TOKEN`, `RYNCTL_TELEGRAM_CHAT_ID` | *(empty)* | Telegram bot token, and the chat it posts to |
+| `RYNCTL_SMTP_HOST`, `RYNCTL_SMTP_PORT` | *(empty)*, `587` | Mail server for email alerts |
+| `RYNCTL_SMTP_SECURITY` | `starttls` | `starttls`, `ssl` (usually port 465), or `none` |
+| `RYNCTL_SMTP_USER`, `RYNCTL_SMTP_PASSWORD` | *(empty)* | Mail server sign-in, if it needs one |
+| `RYNCTL_SMTP_FROM` | the SMTP user | Sender address |
+| `RYNCTL_EMAIL_TO` | *(empty)* | Comma-separated recipients; email is on once this, the host, and a sender are set |
+| `RYNCTL_BACKUP_KEEP` | `7` | Daily copies of the app's database to keep (0 = off) |
+| `RYNCTL_BACKUP_DIR` | `{data}/backups` | Folder for those copies. Jobs cannot use it |
 | `RYNCTL_METRICS` | `true` | Enable Prometheus metrics endpoint at `/api/metrics` |
 | `RYNCTL_METRICS_TOKEN` | *(empty)* | Bearer token that lets Prometheus read the metrics; when empty, only signed-in users can |
 
@@ -297,6 +312,7 @@ All API routes are prefixed with `/api`.
 | PUT | `/api/jobs/:id` | Update a job |
 | DELETE | `/api/jobs/:id` | Delete a job |
 | POST | `/api/jobs/:id/run` | Trigger a job run |
+| POST | `/api/jobs/:id/dry-run` | Report what a run would change, without changing anything |
 | POST | `/api/jobs/:id/stop` | Stop a running job, or cancel a queued run or pending retry |
 | GET | `/api/runs` | Page through runs; filter with `job_id`, `status`, and `q` |
 | GET | `/api/runs/:id/log` | Last 50 KB of a run's log, and its status |
@@ -310,7 +326,10 @@ All API routes are prefixed with `/api`.
 | POST | `/api/browse` | Browse local or remote directory contents |
 | GET | `/api/backup` | Download the SQLite database |
 | GET | `/api/backup/download` | Download the SQLite database |
+| GET | `/api/backup/auto` | Automatic backup settings and the time of the last copy (admin only) |
 | POST | `/api/backup/restore` | Upload and restore a database backup |
+| GET | `/api/notifications` | Alert channels that are set up (admin only) |
+| POST | `/api/notifications/test` | Send a test alert to every channel (admin only) |
 | GET | `/api/metrics` | Prometheus-format metrics (session or metrics token) |
 | GET | `/metrics` | Prometheus-format metrics (legacy path) |
 | GET | `/api/health` | Health check; 503 when degraded |
@@ -321,7 +340,7 @@ All API routes are prefixed with `/api`.
 
 - **Backend**: Python 3.12, FastAPI, Uvicorn, APScheduler, SQLite
 - **Frontend**: Preact, Vite, Inter, JetBrains Mono
-- **Container**: Docker multi-stage build (Node 20 + Python 3.12-slim)
+- **Container**: Docker multi-stage build (Node 24 + Python 3.12-slim), for x86-64 and ARM64
 
 ## License
 

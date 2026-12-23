@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from apscheduler.triggers.cron import CronTrigger
 
 from backend.config import BROWSE_ROOTS
-from backend.database import DATA_DIR
+from backend.database import BACKUP_DIR, DATA_DIR
 
 
 _CRON_DAYS = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
@@ -131,11 +131,17 @@ def validate_non_option_value(field: str, value: str) -> str:
 
 
 def _reject_app_data():
-    raise HTTPException(status_code=400, detail="Jobs cannot read or write the app's own data directory")
+    raise HTTPException(status_code=400, detail="Jobs cannot read or write the app's own data directory or backups")
 
 
 def _is_app_data(value: str, base: str = "") -> bool:
-    return (Path(base) / value).resolve(strict=False).is_relative_to(DATA_DIR.resolve())
+    path = (Path(base) / value).resolve(strict=False)
+    return any(path.is_relative_to(own.resolve()) for own in (DATA_DIR, BACKUP_DIR))
+
+
+def _contains_app_data(value: str) -> bool:
+    path = Path(value).resolve(strict=False)
+    return any(own.resolve().is_relative_to(path) for own in (DATA_DIR, BACKUP_DIR))
 
 
 def validate_job_location(field: str, value: str) -> str:
@@ -148,10 +154,7 @@ def validate_job_location(field: str, value: str) -> str:
         validate_remote_host(field, host)
         return cleaned
     # A parent directory would carry the data directory along with it.
-    if cleaned and (
-        _is_app_data(cleaned)
-        or DATA_DIR.resolve().is_relative_to(Path(cleaned).resolve(strict=False))
-    ):
+    if cleaned and (_is_app_data(cleaned) or _contains_app_data(cleaned)):
         _reject_app_data()
     return cleaned
 

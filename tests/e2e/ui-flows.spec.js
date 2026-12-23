@@ -77,7 +77,7 @@ test.describe("UI flows", () => {
     const job = await createJob(page, { name });
     await page.goto("/#jobs");
 
-    await expect(page.getByRole("button", { name: `Run ${name}` })).toBeVisible();
+    await expect(page.getByRole("button", { name: `Run ${name}`, exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: `Edit ${name}` })).toBeVisible();
     await expect(page.getByRole("button", { name: `Delete ${name}` })).toBeVisible();
 

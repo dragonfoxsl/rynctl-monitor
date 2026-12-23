@@ -13,6 +13,8 @@ services:
       # - /home/data:/home/data:ro
       # - /var/www:/var/www:ro
       # - /backups:/backups
+      # Keep the daily database copies on another disk, with RYNCTL_BACKUP_DIR=/db-backups:
+      # - /mnt/other-disk/rynctl:/db-backups
       # Mount SSH keys for remote rsync (uncomment and edit). The app runs as UID
       # 10001 and must be able to read the key; see docs/OPERATIONS.md:
       # - ./ssh/id_rsa:/home/rynctl/.ssh/id_rsa:ro
@@ -35,6 +37,20 @@ services:
       RYNCTL_RUN_RETENTION_DAYS: "${RYNCTL_RUN_RETENTION_DAYS:-0}"
       RYNCTL_WEBHOOK_URL: "${RYNCTL_WEBHOOK_URL:-}"
       RYNCTL_WEBHOOK_EVENTS: "${RYNCTL_WEBHOOK_EVENTS:-failure}"
+      RYNCTL_NOTIFY_EVENTS: "${RYNCTL_NOTIFY_EVENTS:-failure}"
+      RYNCTL_SLACK_WEBHOOK_URL: "${RYNCTL_SLACK_WEBHOOK_URL:-}"
+      RYNCTL_DISCORD_WEBHOOK_URL: "${RYNCTL_DISCORD_WEBHOOK_URL:-}"
+      RYNCTL_TELEGRAM_BOT_TOKEN: "${RYNCTL_TELEGRAM_BOT_TOKEN:-}"
+      RYNCTL_TELEGRAM_CHAT_ID: "${RYNCTL_TELEGRAM_CHAT_ID:-}"
+      RYNCTL_SMTP_HOST: "${RYNCTL_SMTP_HOST:-}"
+      RYNCTL_SMTP_PORT: "${RYNCTL_SMTP_PORT:-587}"
+      RYNCTL_SMTP_SECURITY: "${RYNCTL_SMTP_SECURITY:-starttls}"
+      RYNCTL_SMTP_USER: "${RYNCTL_SMTP_USER:-}"
+      RYNCTL_SMTP_PASSWORD: "${RYNCTL_SMTP_PASSWORD:-}"
+      RYNCTL_SMTP_FROM: "${RYNCTL_SMTP_FROM:-}"
+      RYNCTL_EMAIL_TO: "${RYNCTL_EMAIL_TO:-}"
+      RYNCTL_BACKUP_KEEP: "${RYNCTL_BACKUP_KEEP:-7}"
+      RYNCTL_BACKUP_DIR: "${RYNCTL_BACKUP_DIR:-}"
       RYNCTL_METRICS: "${RYNCTL_METRICS:-true}"
       RYNCTL_METRICS_TOKEN: "${RYNCTL_METRICS_TOKEN:-}"
       RYNCTL_SCHEDULE_GRACE_MINUTES: "${RYNCTL_SCHEDULE_GRACE_MINUTES:-60}"

@@ -302,7 +302,7 @@ def test_run_rsync_job_times_out(db, rsync_module, monkeypatch):
     monkeypatch.setattr(
         rsync_module,
         "build_rsync_command",
-        lambda job: ["python", "-c", "import time; time.sleep(2)"],
+        lambda job, dry_run: ["python", "-c", "import time; time.sleep(2)"],
     )
 
     result = rsync_module.run_rsync_job(job_id)
@@ -328,7 +328,7 @@ def test_failed_job_schedules_retry_without_recursing(db, rsync_module, monkeypa
     monkeypatch.setattr(
         rsync_module,
         "build_rsync_command",
-        lambda job: ["python", "-c", "import sys; sys.exit(1)"],
+        lambda job, dry_run: ["python", "-c", "import sys; sys.exit(1)"],
     )
 
     result = rsync_module.run_rsync_job(job_id, attempt=1)
@@ -354,7 +354,7 @@ def test_failed_job_without_retries_returns_none(db, rsync_module, monkeypatch):
     monkeypatch.setattr(
         rsync_module,
         "build_rsync_command",
-        lambda job: ["python", "-c", "import sys; sys.exit(1)"],
+        lambda job, dry_run: ["python", "-c", "import sys; sys.exit(1)"],
     )
 
     assert rsync_module.run_rsync_job(job_id, attempt=1) is None

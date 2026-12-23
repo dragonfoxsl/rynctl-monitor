@@ -45,6 +45,7 @@ class JobPayload(BaseModel):
     retry_max: int = Field(default=0, ge=0)
     retry_delay: int = Field(default=30, ge=0)
     max_runtime: int = Field(default=0, ge=0)
+    alert_after_days: int = Field(default=0, ge=0, le=3650)
 
     @field_validator(
         "name",

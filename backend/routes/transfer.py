@@ -48,6 +48,7 @@ async def export_jobs(request: Request):
             d.pop("created_by", None)
             d.pop("created_at", None)
             d.pop("updated_at", None)
+            d.pop("stale_alerted_at", None)
             jobs.append(d)
         return JSONResponse(
             content={"version": 1, "jobs": jobs},
@@ -108,13 +109,14 @@ async def import_jobs(payload: JobsImportRequest, request: Request):
             cur = conn.execute(
                 """INSERT INTO jobs (name, source, destination, remote_host, ssh_port, ssh_key,
                        flags, exclude_patterns, bandwidth_limit, custom_flags, tags,
-                       schedule_cron, schedule_enabled, retry_max, retry_delay, max_runtime, created_by)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       schedule_cron, schedule_enabled, retry_max, retry_delay, max_runtime,
+                       alert_after_days, created_by)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     name, j["source"], j["destination"], j["remote_host"], j["ssh_port"], j["ssh_key"],
                     j["flags"], j["exclude_patterns"], j["bandwidth_limit"], j["custom_flags"], j["tags"],
                     j["schedule_cron"], j["schedule_enabled"], j["retry_max"], j["retry_delay"],
-                    j["max_runtime"], user["id"],
+                    j["max_runtime"], j["alert_after_days"], user["id"],
                 ),
             )
             if j["schedule_enabled"]:

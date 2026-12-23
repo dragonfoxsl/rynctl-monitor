@@ -31,7 +31,7 @@ async def stats(request: Request):
                 SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END) AS running,
                 COALESCE(SUM(bytes_transferred), 0) AS data_transferred,
                 COALESCE(SUM(files_transferred), 0) AS files_synced
-            FROM job_runs
+            FROM job_runs WHERE dry_run = 0
         """).fetchone()
 
         # 7-day daily breakdown
@@ -42,7 +42,7 @@ async def stats(request: Request):
                    SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
                    COALESCE(SUM(bytes_transferred), 0) AS data_transferred
             FROM job_runs
-            WHERE started_at >= datetime('now', 'localtime', 'start of day', '-6 days', 'utc')
+            WHERE dry_run = 0 AND started_at >= datetime('now', 'localtime', 'start of day', '-6 days', 'utc')
             GROUP BY day
             ORDER BY day
         """).fetchall()

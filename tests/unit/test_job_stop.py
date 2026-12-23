@@ -40,7 +40,7 @@ def api(client, auth_headers):
 
 
 def test_stop_ends_the_whole_process_group_without_retrying(make_job, api, rsync_module, monkeypatch):
-    monkeypatch.setattr(rsync_module, "build_rsync_command", lambda _job: SLEEP)
+    monkeypatch.setattr(rsync_module, "build_rsync_command", lambda _job, _dry_run: SLEEP)
     job_id = make_job(retry_max=3, retry_delay=0)
     api.post(job_id, "run")
     proc = _wait(lambda: rsync_module._active.get(job_id))
@@ -61,7 +61,7 @@ def test_stop_ends_the_whole_process_group_without_retrying(make_job, api, rsync
 def test_stop_forces_a_process_that_ignores_sigterm(make_job, api, rsync_module, monkeypatch):
     monkeypatch.setattr(rsync_module, "STOP_GRACE_SECS", 0.3)
     stubborn = ["python3", "-c", "import signal,time; signal.signal(15, signal.SIG_IGN); time.sleep(30)"]
-    monkeypatch.setattr(rsync_module, "build_rsync_command", lambda _job: stubborn)
+    monkeypatch.setattr(rsync_module, "build_rsync_command", lambda _job, _dry_run: stubborn)
     job_id = make_job()
     api.post(job_id, "run")
     _wait(lambda: rsync_module._active.get(job_id))
@@ -76,7 +76,7 @@ def test_stuck_job_does_not_block_others_and_queued_job_can_be_cancelled(
     make_job, api, rsync_module, monkeypatch
 ):
     commands = {}
-    monkeypatch.setattr(rsync_module, "build_rsync_command", lambda job: commands[job["id"]])
+    monkeypatch.setattr(rsync_module, "build_rsync_command", lambda job, dry_run: commands[job["id"]])
     stuck, quick, stuck_too, queued = (make_job() for _ in range(4))
     commands.update({stuck: SLEEP, quick: ["true"], stuck_too: SLEEP, queued: ["true"]})
 
@@ -98,7 +98,7 @@ def test_stuck_job_does_not_block_others_and_queued_job_can_be_cancelled(
 
 
 def test_stop_cancels_a_pending_retry(make_job, api, rsync_module, monkeypatch):
-    monkeypatch.setattr(rsync_module, "build_rsync_command", lambda _job: ["false"])
+    monkeypatch.setattr(rsync_module, "build_rsync_command", lambda _job, _dry_run: ["false"])
     job_id = make_job(retry_max=3, retry_delay=1)
     api.post(job_id, "run")
     _wait(lambda: [r for r in api.runs(job_id) if r["status"] == "failed"])

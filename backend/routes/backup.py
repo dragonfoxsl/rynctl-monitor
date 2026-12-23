@@ -10,12 +10,15 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
+from backend.auto_backup import backup_time, list_backups
+from backend.config import BACKUP_KEEP
 from backend.database import (
+    BACKUP_DIR,
     DATA_DIR,
     DB_PATH,
+    copy_database,
     get_db,
     log_audit,
-    private_file,
     maintenance_boundary,
     prepare_database,
     validate_database_schema,
@@ -23,7 +26,7 @@ from backend.database import (
 from backend.job_runner import idle_runner_boundary
 from backend.scheduler import load_schedules
 from backend.security import require_role
-from backend.time_utils import utc_now
+from backend.time_utils import format_db_timestamp, utc_now
 
 router = APIRouter(prefix="/api/backup", tags=["backup"])
 MAX_BACKUP_UPLOAD_BYTES = 100 * 1024 * 1024
@@ -41,12 +44,8 @@ def download_backup(request: Request):
     fd, backup_name = tempfile.mkstemp(prefix=f"rynctl_backup_{timestamp}_", suffix=".db")
     backup_path = Path(backup_name)
     os.close(fd)
-    source = get_db()
-    try:
-        with closing(sqlite3.connect(backup_name)) as target:
-            source.backup(target)
-    finally:
-        source.close()
+    with closing(get_db()) as source:
+        copy_database(source, backup_path)
     log_audit(user, "backup_download")
 
     return FileResponse(
@@ -55,6 +54,19 @@ def download_backup(request: Request):
         filename=f"rynctl_backup_{timestamp}.db",
         background=BackgroundTask(backup_path.unlink),
     )
+
+
+@router.get("/auto")
+def automatic_backups(request: Request):
+    """Where automatic backups go and when the newest was made (admin only)."""
+    require_role(request, "admin")
+    copies = list_backups()
+    return {
+        "keep": BACKUP_KEEP,
+        "directory": str(BACKUP_DIR),
+        "count": len(copies),
+        "latest": format_db_timestamp(backup_time(copies[-1])) if copies else None,
+    }
 
 
 @router.post("/restore")
@@ -117,12 +129,8 @@ def restore_backup(request: Request, file: UploadFile = File(...)):
             with maintenance_boundary():
                 if DB_PATH.exists():
                     safety = DATA_DIR / f"rynctl_pre_restore_{utc_now().strftime('%Y%m%d_%H%M%S_%f')}.db"
-                    private_file(safety)
-                    with (
-                        closing(sqlite3.connect(str(DB_PATH))) as source,
-                        closing(sqlite3.connect(str(safety))) as target,
-                    ):
-                        source.backup(target)
+                    with closing(sqlite3.connect(str(DB_PATH))) as source:
+                        copy_database(source, safety)
                 # No connection can recreate stale sidecars between cleanup and replacement.
                 for suffix in ("-wal", "-shm"):
                     Path(f"{DB_PATH}{suffix}").unlink(missing_ok=True)

@@ -1,7 +1,7 @@
 """
 rsync command builder and job execution.
 Builds CLI commands from job config, runs them in daemon threads,
-supports automatic retries and webhook notifications.
+supports dry runs, automatic retries and notifications.
 """
 
 import logging
@@ -20,7 +20,7 @@ from fastapi import HTTPException
 from backend.config import JOB_TIMEOUT_SECS
 from backend.database import LOGS_DIR, get_db
 from backend.metrics import metrics
-from backend.notifications import send_webhook
+from backend.notifications import notify_run
 from backend.ssh import ssh_options, uses_ssh
 from backend.time_utils import format_db_timestamp, utc_now
 from backend.validation import validate_job_payload
@@ -99,12 +99,15 @@ def terminate_active_runs() -> None:
             _signal_group(proc, signal.SIGTERM)
 
 
-def build_rsync_command(job: dict) -> list[str]:
+def build_rsync_command(job: dict, dry_run: bool = False) -> list[str]:
     """Convert a job dict into an rsync command-line argument list."""
     # Checked again here because saved jobs may predate the current rules, and
     # because a path can become a symlink after the job was saved.
     job = validate_job_payload(dict(job))
     cmd = ["rsync"]
+    if dry_run:
+        # First, so that no saved flag can turn it into a file name (as "--" would).
+        cmd.extend(["--dry-run", "--itemize-changes"])
     cmd.extend(shlex.split(job.get("flags") or "-avh"))
 
     # --exclude patterns (one per line or comma-separated)
@@ -200,17 +203,17 @@ def _finish_run(run_id: int, status: str, exit_code: int, error: str | None, sta
 
 
 def _notify_in_background(failures: list[tuple[dict, dict]]) -> None:
-    """Send failure webhooks without holding up the caller, which may be app startup."""
+    """Send failure alerts without holding up the caller, which may be app startup."""
     def _send():
         for job, run in failures:
-            send_webhook(job, run, "failure")
+            notify_run(job, run, "failure")
 
     if failures:
-        threading.Thread(target=_send, name="rynctl-webhooks", daemon=True).start()
+        threading.Thread(target=_send, name="rynctl-alerts", daemon=True).start()
 
 
 def record_missed_run(job_id: int, due: datetime) -> None:
-    """Record a scheduled run that never happened as a failed run, and send the failure webhook."""
+    """Record a scheduled run that never happened as a failed run, and send the failure alerts."""
     conn = get_db()
     try:
         job = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
@@ -251,9 +254,11 @@ def recover_running_jobs() -> int:
             """INSERT OR IGNORE INTO pending_retries (job_id, attempt, due_at)
                SELECT j.id, r.attempt + 1, datetime('now', '+' || MAX(j.retry_delay, 0) || ' seconds')
                FROM job_runs r JOIN jobs j ON j.id = r.job_id
-               WHERE r.status = 'running' AND r.attempt <= j.retry_max"""
+               WHERE r.status = 'running' AND r.dry_run = 0 AND r.attempt <= j.retry_max"""
         )
-        interrupted = [r["id"] for r in conn.execute("SELECT id FROM job_runs WHERE status = 'running'")]
+        interrupted = [
+            r["id"] for r in conn.execute("SELECT id FROM job_runs WHERE status = 'running' AND dry_run = 0")
+        ]
         conn.execute(
             """UPDATE job_runs
                SET status = 'failed',
@@ -277,7 +282,7 @@ def recover_running_jobs() -> int:
         conn.close()
 
 
-def _reserve_job_run(job_id: int, attempt: int, log_path: Path):
+def _reserve_job_run(job_id: int, attempt: int, log_path: Path, dry_run: bool):
     conn = get_db()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -295,8 +300,8 @@ def _reserve_job_run(job_id: int, attempt: int, log_path: Path):
             return dict(job), None, "running"
 
         cur = conn.execute(
-            "INSERT INTO job_runs (job_id, status, log_file, attempt) VALUES (?, 'running', ?, ?)",
-            (job_id, str(log_path), attempt),
+            "INSERT INTO job_runs (job_id, status, log_file, attempt, dry_run) VALUES (?, 'running', ?, ?, ?)",
+            (job_id, str(log_path), attempt, int(dry_run)),
         )
         conn.execute("DELETE FROM pending_retries WHERE job_id = ?", (job_id,))
         conn.commit()
@@ -305,12 +310,14 @@ def _reserve_job_run(job_id: int, attempt: int, log_path: Path):
         conn.close()
 
 
-def run_rsync_job(job_id: int, attempt: int = 1):
-    """Execute an rsync job with optional retries, logging, and webhook notifications."""
+def run_rsync_job(job_id: int, attempt: int = 1, dry_run: bool = False):
+    """Execute an rsync job with optional retries, logging, and notifications.
+
+    A dry run only reports what would change, so it is never retried or alerted on."""
     timestamp = utc_now().strftime("%Y%m%d_%H%M%S_%f")
     log_path = LOGS_DIR / f"job_{job_id}_{timestamp}.log"
     with _run_lock:
-        job, run_id, state = _reserve_job_run(job_id, attempt, log_path)
+        job, run_id, state = _reserve_job_run(job_id, attempt, log_path, dry_run)
 
     if state == "missing":
         logger.warning("Job %d not found, skipping", job_id)
@@ -320,19 +327,20 @@ def run_rsync_job(job_id: int, attempt: int = 1):
         metrics.inc("rynctl_job_runs_skipped", labels={"reason": "already_running"})
         return "already_running"
 
-    retry_max = job.get("retry_max", 0)
+    retry_max = 0 if dry_run else job.get("retry_max", 0)
     retry_delay = job.get("retry_delay", 30)
     max_runtime = max(int(job.get("max_runtime") or JOB_TIMEOUT_SECS or 0), 0)
 
     logger.info("Starting job '%s' (id=%d, attempt=%d)", job.get("name"), job_id, attempt)
-    metrics.inc("rynctl_job_runs_started")
+    if not dry_run:
+        metrics.inc("rynctl_job_runs_started")
 
     try:
-        cmd = build_rsync_command(job)
+        cmd = build_rsync_command(job, dry_run)
         with open(log_path, "w") as log_f:
             log_f.write(f"Command: {shlex.join(cmd)}\n")
             log_f.write(f"Started: {utc_now().isoformat()}\n")
-            log_f.write(f"Attempt: {attempt}\n")
+            log_f.write("Dry run: nothing is changed\n" if dry_run else f"Attempt: {attempt}\n")
             if max_runtime > 0:
                 log_f.write(f"Max runtime: {max_runtime}s\n")
             log_f.write("-" * 60 + "\n")
@@ -388,9 +396,9 @@ def run_rsync_job(job_id: int, attempt: int = 1):
 
         run = _finish_run(run_id, status, exit_code, error_msg, rsync_stats)
 
-        # Update metrics
-        metrics.inc("rynctl_job_runs_completed", labels={"status": status})
-        metrics.inc("rynctl_bytes_synced", rsync_stats["bytes_transferred"])
+        if not dry_run:
+            metrics.inc("rynctl_job_runs_completed", labels={"status": status})
+            metrics.inc("rynctl_bytes_synced", rsync_stats["bytes_transferred"])
 
         logger.info(
             "Job '%s' (id=%d) %s — %d files, %d bytes",
@@ -398,26 +406,29 @@ def run_rsync_job(job_id: int, attempt: int = 1):
             rsync_stats["files_transferred"], rsync_stats["bytes_transferred"],
         )
 
-        if stopped:
+        if stopped or dry_run:
             return None
         if status == "failed":
-            send_webhook(job, run, "failure")
+            notify_run(job, run, "failure")
             # Auto-retry if configured and attempts remain — hand the retry back
             # to the job runner instead of sleeping on the worker thread.
             if attempt <= retry_max:
                 logger.info("Scheduling retry %d/%d of job '%s' in %ds", attempt, retry_max, job.get("name"), retry_delay)
                 return RetryScheduled(attempt + 1, retry_delay)
         else:
-            send_webhook(job, run, "success")
+            notify_run(job, run, "success")
 
     except Exception as exc:
         logger.exception("Unexpected job execution failure for job %d", job_id)
-        metrics.inc("rynctl_job_runs_completed", labels={"status": "error"})
+        if not dry_run:
+            metrics.inc("rynctl_job_runs_completed", labels={"status": "error"})
         rejected = isinstance(exc, HTTPException)
         error_msg = f"Job settings rejected: {exc.detail}" if rejected else "Unexpected job execution error"
 
         run = _finish_run(run_id, "failed", -1, error_msg)
-        send_webhook(job, run, "failure")
+        if dry_run:
+            return None
+        notify_run(job, run, "failure")
 
         if not rejected and attempt <= retry_max:
             logger.info("Scheduling retry of job %d after exception in %ds", job_id, retry_delay)

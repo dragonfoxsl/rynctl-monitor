@@ -43,7 +43,7 @@ pytest
 
 - **Backend**: Python 3.12, FastAPI, Uvicorn, APScheduler, SQLite (WAL mode)
 - **Frontend**: Preact 10.29 + Preact Signals, Vite 8, hash-based routing
-- **Container**: Docker multi-stage (Node 20 build → Python 3.12-slim prod)
+- **Container**: Docker multi-stage (Node 24 build → Python 3.12-slim prod), amd64 + arm64
 - **CI**: GitHub Actions → GHCR (`ghcr.io/dragonfoxsl/rynctl-monitor`)
 
 ## Architecture
@@ -64,7 +64,9 @@ pytest
 | `scheduler.py` | APScheduler cron triggers, `schedule_job()`, `load_schedules()` and `catch_up_schedules()` on startup, `last_alive` heartbeat |
 | `models.py` | Pydantic request models (LoginRequest, JobPayload, SSHTestRequest, BrowseRequest, etc.) |
 | `metrics.py` | Prometheus-compatible exporter (counters, gauges, histograms, thread-safe) |
-| `notifications.py` | Webhook POST on job success/failure (configurable) |
+| `notifications.py` | Alerts to a JSON webhook, Slack, Discord, Telegram, and email; `notify_run()`, `notify_stale()`, `send_test()` |
+| `stale.py` | Jobs past their "no successful run" limit, and the hourly alert about them |
+| `auto_backup.py` | Daily database copies in `BACKUP_DIR`, pruned to `RYNCTL_BACKUP_KEEP` |
 | `validation.py` | Cron validation (via APScheduler), path normalization against BROWSE_ROOTS whitelist |
 | `time_utils.py` | UTC datetime helpers (`utc_now()`, `format_db_timestamp()`, `parse_db_timestamp()`) |
 | `logging_config.py` | Structured logging to stdout, quiets APScheduler/Uvicorn noise |
@@ -74,13 +76,14 @@ pytest
 | Route file | Endpoints |
 |------------|-----------|
 | `auth.py` | POST login/logout, GET me/csrf — session cookie auth, account lockout (5 failures → 15min) |
-| `jobs.py` | CRUD + run trigger + stop + preview + per-job runs — joins latest run status, supports tag filtering |
+| `jobs.py` | CRUD + run trigger + dry run + stop + preview + per-job runs — joins latest run status, supports tag filtering |
 | `runs.py` | GET runs with paging and filters (`{total, runs}`), GET run log and status (last 50KB) |
 | `stats.py` | Dashboard: totals, success rate, 7-day daily breakdown |
 | `users.py` | Admin CRUD — password strength validation (8+ chars, mixed case + digit) |
 | `transfer.py` | SSH test, file browser (local with BROWSE_ROOTS whitelist / remote via SSH ls), job export/import, audit log |
 | `crontab.py` | Scan system crontab for rsync lines, import as jobs |
-| `backup.py` | Download/restore SQLite DB (creates safety backup before restore) |
+| `backup.py` | Download/restore SQLite DB (creates safety backup before restore), automatic backup status |
+| `notifications.py` | Admin only: list alert channels, send a test alert |
 | `metrics_route.py` | GET /metrics and /api/metrics — Prometheus text format, needs a session or `RYNCTL_METRICS_TOKEN` |
 | `health.py` | GET /api/health — checks database, scheduler and job runner; 503 when degraded |
 
@@ -104,7 +107,7 @@ pytest
 | `pages/Settings.jsx` | SSH test, import/export, crontab scan, backup/restore (admin only) |
 | `pages/Crontab.jsx` | System crontab viewer — lists scanned rsync lines, import as jobs |
 | `pages/Flags.jsx` | Read-only reference describing every rsync flag from `lib/flags.js` |
-| `components/` | Sidebar, Modal (all dialogs use it), JobModal, UserModal, LogDialog, FileBrowser, ConfirmDialog, WeekChart, Button + PageHeader, StatusBadge, SearchInput, Toast |
+| `components/` | Sidebar, Modal (all dialogs use it), JobModal, UserModal, LogDialog, DryRunDialog, FileBrowser, ConfirmDialog, WeekChart, Button + PageHeader, StatusBadge, SearchInput, Toast |
 
 Built assets → `static/dist/`, served by FastAPI with Brotli/Gzip content negotiation.
 
@@ -116,8 +119,10 @@ Built assets → `static/dist/`, served by FastAPI with Brotli/Gzip content nego
 4. `build_rsync_command()` → `subprocess.Popen` with stdout/stderr capture
 5. `communicate(timeout=max_runtime)` → parse stats → update row (success/failed)
 6. If failed + retry configured → re-enqueue with attempt count
-7. Send webhook if configured
+7. Send alerts if configured
 8. Log to `{DATA_DIR}/logs/job_{id}_{timestamp}.log`
+
+A dry run (`enqueue_job(id, "dry-run")`) takes the same path with `--dry-run`, but is stored with `dry_run = 1` and left out of statistics, retries, alerts, and missed-run checks. A real run that comes due meanwhile starts right after it.
 
 Exit codes: 0=success, -1=exception, -2=timeout, -3=stale/interrupted, -4=stopped by user, -5=missed schedule
 
@@ -127,8 +132,8 @@ Exit codes: 0=success, -1=exception, -2=timeout, -3=stale/interrupted, -4=stoppe
 |-------|------------|
 | `users` | id, username, password_hash, role (admin/rsync/readonly), failed_login_attempts, lockout_until |
 | `sessions` | token (PK, 64-char hex), user_id, csrf_token, expires_at |
-| `jobs` | id, name, source, destination, remote_host, ssh_port/key, flags, exclude_patterns, bandwidth_limit, custom_flags, tags, schedule_cron/enabled, retry_max/delay, max_runtime |
-| `job_runs` | id, job_id, status, attempt, started/finished_at, exit_code, bytes/files_transferred, total_size, log_file, error_message |
+| `jobs` | id, name, source, destination, remote_host, ssh_port/key, flags, exclude_patterns, bandwidth_limit, custom_flags, tags, schedule_cron/enabled, retry_max/delay, max_runtime, alert_after_days, stale_alerted_at |
+| `job_runs` | id, job_id, status, attempt, dry_run, started/finished_at, exit_code, bytes/files_transferred, total_size, log_file, error_message |
 | `pending_retries` | job_id (PK), attempt, due_at — resumed on startup |
 | `app_state` | key (PK), value — `last_alive` heartbeat for spotting missed schedules |
 | `audit_log` | id, user_id, username, action, target_type/id, details, created_at |
@@ -163,6 +168,12 @@ Schema auto-applied on first startup. New columns added via `ALTER TABLE IF NOT 
 | `RYNCTL_RUN_RETENTION_DAYS` | `0` | Prune job_runs + logs older than N days (0=keep forever) |
 | `RYNCTL_WEBHOOK_URL` | — | POST on job finish (empty=disabled) |
 | `RYNCTL_WEBHOOK_EVENTS` | `failure` | `failure`, `success`, or `all` |
+| `RYNCTL_NOTIFY_EVENTS` | `failure` | Same choices, for chat and email |
+| `RYNCTL_SLACK_WEBHOOK_URL`, `RYNCTL_DISCORD_WEBHOOK_URL` | — | Chat webhooks |
+| `RYNCTL_TELEGRAM_BOT_TOKEN`, `RYNCTL_TELEGRAM_CHAT_ID` | — | Telegram bot |
+| `RYNCTL_SMTP_HOST/PORT/SECURITY/USER/PASSWORD/FROM`, `RYNCTL_EMAIL_TO` | —, port `587`, `starttls` | Email |
+| `RYNCTL_BACKUP_KEEP` | `7` | Daily database copies to keep (0=off) |
+| `RYNCTL_BACKUP_DIR` | `{DATA_DIR}/backups` | Where they go; off limits to jobs |
 | `RYNCTL_BROWSE_ROOTS` | — | Comma-separated allowed local browse paths |
 | `RYNCTL_METRICS` | `true` | Enable Prometheus `/api/metrics` |
 | `RYNCTL_METRICS_TOKEN` | — | Bearer token for scraping metrics (empty=signed-in users only) |

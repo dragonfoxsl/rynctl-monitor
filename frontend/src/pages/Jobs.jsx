@@ -7,6 +7,7 @@ import { Icon } from '../lib/icons';
 import { Button, PageHeader } from '../components/Button';
 import { StatusDot } from '../components/StatusBadge';
 import { SearchInput } from '../components/SearchInput';
+import { DryRunDialog } from '../components/DryRunDialog';
 import { JobModal } from '../components/JobModal';
 import { showToast } from '../components/Toast';
 
@@ -16,6 +17,7 @@ export function Jobs() {
   const [loading, setLoading] = useState(jobs.value === null || jobs.value === undefined);
   const [healthy, setHealthy] = useState(null);
   const [sort, setSort] = useState('name');
+  const [dryRun, setDryRun] = useState(null); // { job, after }
 
   const loadJobs = () => api('GET', '/api/jobs')
     .then(j => { jobs.value = j || []; })
@@ -56,6 +58,16 @@ export function Jobs() {
     try { await api('POST', `/api/jobs/${id}/run`); showToast('Job started'); loadJobs(); }
     catch (err) { showToast(err.message, 'error'); }
   };
+
+  const startDryRun = async (job) => {
+    try {
+      const { after } = await api('POST', `/api/jobs/${job.id}/dry-run`);
+      setDryRun({ job, after });
+      loadJobs();
+    } catch (err) { showToast(err.message, 'error'); }
+  };
+
+  const closeDryRun = () => { setDryRun(null); loadJobs(); };
 
   const stopJob = async (id) => {
     try { await api('POST', `/api/jobs/${id}/stop`); showToast('Stopping job'); loadJobs(); }
@@ -183,7 +195,16 @@ export function Jobs() {
                   {j.source} <span style={{ color: 'var(--accent-text)' }}>→</span> {jobDestination(j)}
                 </td>
                 <td data-label="Schedule"><Schedule job={j} /></td>
-                <td data-label="Last Run" class="nowrap" title={formatDateTime(j.last_run, user.value.timezone)}>{timeAgo(j.last_run)}</td>
+                <td data-label="Last Run" class="nowrap" title={formatDateTime(j.last_run, user.value.timezone)}>
+                  <span>
+                    {timeAgo(j.last_run)}
+                    {j.stale && (
+                      <span style={{ display: 'block', marginTop: 4, fontSize: 12, color: 'var(--warning-text)' }}>
+                        No success in {j.alert_after_days} day{j.alert_after_days === 1 ? '' : 's'}
+                      </span>
+                    )}
+                  </span>
+                </td>
                 <td data-label="Status"><StatusDot status={j.last_status || 'never run'} /></td>
                 <td data-label="Actions">
                   <div class="cell-actions">
@@ -193,7 +214,12 @@ export function Jobs() {
                       <>
                         {j.active
                           ? <Action icon="stop" label="Stop" job={j} color="error" onClick={() => stopJob(j.id)} />
-                          : <Action icon="play" label="Run" job={j} color="success" onClick={() => runJob(j.id)} />}
+                          : (
+                            <>
+                              <Action icon="play" label="Run" job={j} color="success" onClick={() => runJob(j.id)} />
+                              <Action icon="flask" label="Dry run" job={j} onClick={() => startDryRun(j)} />
+                            </>
+                          )}
                         <Action icon="edit" label="Edit" job={j} onClick={() => { modal.value = { type: 'job', data: j }; }} />
                         <Action icon="clone" label="Clone" job={j} onClick={() => cloneJob(j)} />
                       </>
@@ -215,6 +241,10 @@ export function Jobs() {
         </table>
       </div>
 
+      {dryRun && (
+        <DryRunDialog {...dryRun} onClose={closeDryRun}
+          onRun={() => { setDryRun(null); runJob(dryRun.job.id); }} />
+      )}
       {modal.value?.type === 'job' && <JobModal job={modal.value.data} readOnly={isReadonly()} onSaved={loadJobs} />}
     </>
   );

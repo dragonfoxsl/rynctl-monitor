@@ -17,7 +17,7 @@ def scheduler_module(app_ctx):
 @pytest.fixture
 def webhooks(rsync_module, monkeypatch):
     sent = []
-    monkeypatch.setattr(rsync_module, "send_webhook", lambda job, run, event: sent.append((job["name"], event, run)))
+    monkeypatch.setattr(rsync_module, "notify_run", lambda job, run, event: sent.append((job["name"], event, run)))
     return sent
 
 
@@ -116,7 +116,7 @@ def test_log_can_be_followed_and_large_output_keeps_its_stats(client, auth_heade
     gate = tmp_path / "gate"
     script = f"""echo first line; while [ ! -e {gate} ]; do sleep 0.05; done
         seq 1 40000; echo 'Total transferred file size: 1,234 bytes'"""
-    monkeypatch.setattr(rsync_module, "build_rsync_command", lambda _job: ["sh", "-c", script])
+    monkeypatch.setattr(rsync_module, "build_rsync_command", lambda _job, _dry_run: ["sh", "-c", script])
     job_id = db.execute("INSERT INTO jobs (name, source, destination) VALUES ('j', '/a', '/b')").lastrowid
     db.commit()
     client.post(f"/api/jobs/{job_id}/run", headers=auth_headers)
