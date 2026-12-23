@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from backend.config import JOB_TIMEOUT_SECS
 from backend.database import get_db, log_audit
-from backend.job_runner import enqueue_job, release_job_deletion, reserve_job_deletion
+from backend.job_runner import enqueue_job, queued_jobs, release_job_deletion, reserve_job_deletion, stop_job
 from backend.models import JobPayload
 from backend.rsync import build_rsync_command
 from backend.scheduler import schedule_job, unschedule_job
@@ -38,7 +38,8 @@ async def list_jobs(request: Request, tag: str = None):
                    (SELECT COALESCE(SUM(bytes_transferred), 0) FROM job_runs WHERE job_id = j.id) AS total_data
             FROM jobs j ORDER BY j.id DESC
         """).fetchall()
-        result = [dict(r) for r in rows]
+        active = set(queued_jobs())
+        result = [{**dict(r), "active": r["id"] in active} for r in rows]
 
         # Filter by tag if specified
         if tag:
@@ -218,6 +219,25 @@ async def run_job(job_id: int, request: Request):
         raise HTTPException(status_code=409, detail="Job is already queued")
     log_audit(user, "job_run", "job", str(job_id), f"Manual run of '{job['name']}'")
     return {"ok": True, "message": "Job queued"}
+
+
+@router.post("/{job_id}/stop")
+async def stop_job_run(job_id: int, request: Request):
+    """Stop the current run, or cancel a queued run or pending retry."""
+    user = require_role(request, "admin", "rsync")
+    conn = get_db()
+    try:
+        job = conn.execute("SELECT name FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    finally:
+        conn.close()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    state = stop_job(job_id)
+    if state == "idle":
+        raise HTTPException(status_code=409, detail="Job is not running")
+    log_audit(user, "job_stop", "job", str(job_id), f"Stopped '{job['name']}'")
+    return {"ok": True, "state": state}
 
 
 @router.get("/{job_id}/preview")

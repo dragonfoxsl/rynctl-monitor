@@ -43,6 +43,15 @@
 
 ## Latest Verification
 
+- 2026-12-23, release blockers: flags reach rsync as separate arguments, numeric
+  cron weekdays follow cron, SSH option injection and data directory access are
+  refused, session tokens are stored hashed, jobs can be stopped and run two at a
+  time, and the job form keeps its fields. Preact 11 dropped automatic `px` on
+  numeric styles; `frontend/src/lib/stylePx.js` restores it. The
+  `node-html-parser` override clears the npm audit and can go once
+  `vite-prerender-plugin` moves past 6.x.
+  Full run: frontend build OK, 124/124 backend, 35/35 e2e, npm audits clean.
+
 - 2026-11-30, `main` after #25, #26, #29 and #31: the fastapi 0.162 / httpx2 2.16
   bump broke `test_unsigned_or_tampered_cookie_is_rejected` (CI red). Root cause was
   the test, not the app: `cookies.set()` added a domain-less cookie next to the signed
@@ -57,6 +66,9 @@
   from the derived `PLAYWRIGHT_VERSION` and reported Playwright 1.64.0.
 
 ## Open Items
+
+- Publish a new release: the GHCR `latest` image is still v0.0.2, which seeds
+  `admin`/`admin` and ignores `RYNCTL_ADMIN_PASSWORD`.
 
 - Keep the scheduled-job proof check in the e2e suite when scheduler behavior changes.
 - Keep e2e workflow fixture creation after the e2e image build and use `--no-deps` for the test run.

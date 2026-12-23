@@ -6,37 +6,55 @@ Routes and schedulers enqueue jobs here instead of spawning ad hoc threads.
 import logging
 import queue
 import threading
+import time
 from contextlib import contextmanager
 
-from backend.rsync import RetryScheduled, job_has_running_run, run_rsync_job
+from backend.config import MAX_CONCURRENT_JOBS
+from backend.rsync import (
+    RetryScheduled,
+    clear_stop,
+    job_has_running_run,
+    request_stop,
+    run_rsync_job,
+    stop_requested,
+    terminate_active_runs,
+)
 
 logger = logging.getLogger(__name__)
 
 # Queue items are (job_id, source, attempt). job_id == -1 is the shutdown sentinel.
 _queue: queue.Queue[tuple[int, str, int]] = queue.Queue()
 _queued_job_ids: set[int] = set()
-_lock = threading.Lock()
+_running_job_ids: set[int] = set()
+_retry_timers: dict[int, threading.Timer] = {}
+_lock = threading.RLock()
 _stop_event = threading.Event()
-_worker_thread: threading.Thread | None = None
+_worker_threads: list[threading.Thread] = []
 
 
 def start_runner():
-    global _worker_thread
     with _lock:
-        if _worker_thread and _worker_thread.is_alive():
+        if any(thread.is_alive() for thread in _worker_threads):
             return
         _stop_event.clear()
-        _worker_thread = threading.Thread(target=_worker_loop, name="rynctl-job-runner", daemon=True)
-        _worker_thread.start()
-        logger.info("Job runner started")
+        # More than one worker, so a stuck transfer does not hold up every other job.
+        _worker_threads[:] = [
+            threading.Thread(target=_worker_loop, name=f"rynctl-job-runner-{n}", daemon=True)
+            for n in range(MAX_CONCURRENT_JOBS)
+        ]
+        for thread in _worker_threads:
+            thread.start()
+        logger.info("Job runner started with %d worker(s)", len(_worker_threads))
 
 
 def stop_runner():
     _stop_event.set()
-    _queue.put((-1, "shutdown", 1))
-    thread = _worker_thread
-    if thread and thread.is_alive():
-        thread.join(timeout=5)
+    terminate_active_runs()
+    for _ in _worker_threads:
+        _queue.put((-1, "shutdown", 1))
+    deadline = time.monotonic() + 5
+    for thread in _worker_threads:
+        thread.join(timeout=max(deadline - time.monotonic(), 0))
     logger.info("Job runner stopped")
 
 
@@ -49,6 +67,35 @@ def enqueue_job(job_id: int, source: str = "manual", attempt: int = 1) -> str:
         _queued_job_ids.add(job_id)
         _queue.put((job_id, source, attempt))
         return "enqueued"
+
+
+def _remove_from_queue(job_id: int) -> bool:
+    with _queue.mutex:
+        for item in _queue.queue:
+            if item[0] == job_id:
+                _queue.queue.remove(item)
+                _queue.unfinished_tasks -= 1
+                return True
+    return False
+
+
+def stop_job(job_id: int) -> str:
+    """Stop a running job, or cancel one that is queued or waiting to retry."""
+    with _lock:
+        if job_id in _running_job_ids:
+            request_stop(job_id)
+            return "stopping"
+        timer = _retry_timers.pop(job_id, None)
+        if timer:
+            timer.cancel()
+        if timer or _remove_from_queue(job_id):
+            _queued_job_ids.discard(job_id)
+            return "cancelled"
+        # A worker has dequeued the job but not marked it running yet.
+        if job_id in _queued_job_ids:
+            request_stop(job_id)
+            return "stopping"
+        return "idle"
 
 
 def queued_jobs() -> list[int]:
@@ -84,6 +131,9 @@ def _schedule_retry(job_id: int, attempt: int, delay: int):
     """Queue a reserved retry after a delay without blocking the worker thread."""
     def _fire():
         with _lock:
+            # Gone from the table means stop_job() cancelled it first.
+            if _retry_timers.pop(job_id, None) is None:
+                return
             if _stop_event.is_set():
                 _queued_job_ids.discard(job_id)
                 return
@@ -92,26 +142,32 @@ def _schedule_retry(job_id: int, attempt: int, delay: int):
 
     timer = threading.Timer(max(delay, 0), _fire)
     timer.daemon = True
-    timer.start()
+    with _lock:
+        _retry_timers[job_id] = timer
+        timer.start()
 
 
 def _worker_loop():
     while not _stop_event.is_set():
         job_id, source, attempt = _queue.get()
-        retry = None
-        try:
-            if job_id == -1:
-                continue
+        if job_id == -1:
+            _queue.task_done()
+            continue
 
+        retry = None
+        with _lock:
+            _running_job_ids.add(job_id)
+        try:
             logger.info("Dequeued job %d from %s trigger (attempt %d)", job_id, source, attempt)
             retry = run_rsync_job(job_id, attempt)
         except Exception:
             logger.exception("Unhandled job runner exception for job %d", job_id)
         finally:
-            if job_id != -1 and not isinstance(retry, RetryScheduled):
-                with _lock:
+            with _lock:
+                _running_job_ids.discard(job_id)
+                if isinstance(retry, RetryScheduled) and not stop_requested(job_id):
+                    _schedule_retry(job_id, retry.attempt, retry.delay)
+                else:
                     _queued_job_ids.discard(job_id)
+                clear_stop(job_id)
             _queue.task_done()
-
-        if isinstance(retry, RetryScheduled):
-            _schedule_retry(job_id, retry.attempt, retry.delay)

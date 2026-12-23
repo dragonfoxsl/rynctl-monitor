@@ -44,7 +44,7 @@ export function Jobs() {
   const all = jobs.value || [];
   const totalJobs = all.length;
   const scheduled = all.filter(j => j.schedule_cron).length;
-  const active = all.filter(j => j.last_status === 'running').length;
+  const active = all.filter(j => j.active || j.last_status === 'running').length;
   const failed = all.filter(j => j.last_status === 'failed').length;
 
   // While any job is running, poll so status updates without a manual reload.
@@ -56,6 +56,11 @@ export function Jobs() {
 
   const runJob = async (id) => {
     try { await api('POST', `/api/jobs/${id}/run`); showToast('Job started'); loadJobs(); }
+    catch (err) { showToast(err.message, 'error'); }
+  };
+
+  const stopJob = async (id) => {
+    try { await api('POST', `/api/jobs/${id}/stop`); showToast('Stopping job'); loadJobs(); }
     catch (err) { showToast(err.message, 'error'); }
   };
 
@@ -243,9 +248,15 @@ export function Jobs() {
                         </button>
                       ) : (
                         <>
-                          <button onClick={() => runJob(j.id)} title="Run" aria-label={`Run ${j.name}`} style={actionBtn('var(--success-text)', 'var(--success-border)')}>
-                            <Icon name="play" size={14} />
-                          </button>
+                          {j.active ? (
+                            <button onClick={() => stopJob(j.id)} title="Stop" aria-label={`Stop ${j.name}`} style={actionBtn('var(--error-text)', 'var(--error-border)')}>
+                              <Icon name="stop" size={14} />
+                            </button>
+                          ) : (
+                            <button onClick={() => runJob(j.id)} title="Run" aria-label={`Run ${j.name}`} style={actionBtn('var(--success-text)', 'var(--success-border)')}>
+                              <Icon name="play" size={14} />
+                            </button>
+                          )}
                           <button onClick={() => { modal.value = { type: 'job', data: j }; }} title="Edit" aria-label={`Edit ${j.name}`} style={actionBtn('var(--text-secondary)', 'var(--border-input)')}>
                             <Icon name="edit" size={14} />
                           </button>

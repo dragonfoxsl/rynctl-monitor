@@ -58,13 +58,16 @@ function SectionTitle({ icon, title, subtitle, color, bg, right }) {
 }
 
 function FormField({ id, label, value, placeholder, required, type, hint, children, style: wrapStyle }) {
+  // Held in state so a parent re-render does not reset what the user typed.
+  const [inputValue, setInputValue] = useState(value || '');
   return (
     <div style={wrapStyle || {}}>
       <label htmlFor={id} style={labelStyle}>
         {label}{required && <span style={{ color: 'var(--error)' }}> *</span>}
       </label>
       {children || (
-        <input id={id} type={type || 'text'} value={value || ''} placeholder={placeholder || ''} style={inputStyle} />
+        <input id={id} type={type || 'text'} value={inputValue} placeholder={placeholder || ''}
+          onInput={(e) => setInputValue(e.target.value)} style={inputStyle} />
       )}
       {hint && <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, fontFamily: 'var(--font-sans)' }}>{hint}</div>}
     </div>
@@ -237,7 +240,8 @@ function CollapsibleCard({ icon, title, subtitle, color, bg, defaultOpen, dark, 
           <Icon name="chevron-right" size={14} />
         </div>
       </div>
-      {open && <div style={cardBodyStyle}>{children}</div>}
+      {/* Stays mounted when closed: save() reads these fields from the DOM. */}
+      <div style={{ ...cardBodyStyle, display: open ? 'block' : 'none' }}>{children}</div>
     </div>
   );
 }

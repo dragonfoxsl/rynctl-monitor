@@ -70,6 +70,11 @@ def unsign_token(value: Optional[str]) -> Optional[str]:
     return token
 
 
+def _hash_token(token: str) -> str:
+    """Sessions are stored hashed so a copied database cannot be used to sign in."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 def create_session(user_id: int) -> str:
     """Insert a new session token into the DB, valid for 7 days."""
     # Import here to avoid circular dependency (database imports security)
@@ -82,7 +87,7 @@ def create_session(user_id: int) -> str:
     try:
         conn.execute(
             "INSERT INTO sessions (token, user_id, expires_at, csrf_token) VALUES (?, ?, ?, ?)",
-            (token, user_id, expires, csrf_token),
+            (_hash_token(token), user_id, expires, csrf_token),
         )
         conn.commit()
     finally:
@@ -108,19 +113,19 @@ def get_current_user(request: Request) -> Optional[dict]:
             """SELECT s.user_id, s.expires_at, u.username, u.role
                FROM sessions s JOIN users u ON s.user_id = u.id
                WHERE s.token = ?""",
-            (token,),
+            (_hash_token(token),),
         ).fetchone()
         if not row:
             return None
         if parse_db_timestamp(row["expires_at"]) < utc_now():
-            conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            conn.execute("DELETE FROM sessions WHERE token = ?", (_hash_token(token),))
             conn.commit()
             return None
         return {
             "id": row["user_id"],
             "username": row["username"],
             "role": row["role"],
-            "token": token,
+            "token_hash": _hash_token(token),
         }
     finally:
         conn.close()
@@ -149,7 +154,7 @@ def get_csrf_token_for_session(session_token: str) -> Optional[str]:
     conn = get_db()
     try:
         row = conn.execute(
-            "SELECT csrf_token FROM sessions WHERE token = ?", (session_token,)
+            "SELECT csrf_token FROM sessions WHERE token = ?", (_hash_token(session_token),)
         ).fetchone()
         return row["csrf_token"] if row else None
     finally:

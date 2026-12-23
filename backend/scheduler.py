@@ -6,12 +6,12 @@ Also manages periodic maintenance tasks (session cleanup).
 import logging
 
 from apscheduler.schedulers.background import BackgroundScheduler
-from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from backend.config import RUN_RETENTION_DAYS
 from backend.database import cleanup_expired_sessions, get_db, prune_old_runs
 from backend.job_runner import enqueue_job
+from backend.validation import build_cron_trigger
 
 logger = logging.getLogger(__name__)
 
@@ -31,17 +31,13 @@ def schedule_job(job_id: int, cron_expr: str):
     except Exception:
         pass
 
-    parts = cron_expr.strip().split()
-    if len(parts) < 5:
+    try:
+        trigger = build_cron_trigger(cron_expr)
+    except ValueError as exc:
+        # A bad stored expression must not stop the app or the other schedules.
+        logger.error("Job %d not scheduled, invalid cron '%s': %s", job_id, cron_expr, exc)
         return
 
-    trigger = CronTrigger(
-        minute=parts[0],
-        hour=parts[1],
-        day=parts[2],
-        month=parts[3],
-        day_of_week=parts[4],
-    )
     scheduler.add_job(
         enqueue_job,
         trigger,
