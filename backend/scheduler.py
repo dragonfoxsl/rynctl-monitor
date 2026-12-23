@@ -4,16 +4,18 @@ Also manages periodic maintenance tasks (session cleanup).
 """
 
 import logging
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from apscheduler.events import EVENT_JOB_MISSED, JobExecutionEvent
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 
+from backend.auto_backup import back_up_if_due
 from backend.config import RUN_RETENTION_DAYS, SCHEDULE_GRACE_SECS
 from backend.database import cleanup_expired_sessions, get_db, prune_old_runs
 from backend.job_runner import enqueue_job
 from backend.rsync import record_missed_run
+from backend.stale import alert_stale_jobs
 from backend.time_utils import format_db_timestamp, parse_db_timestamp, utc_now
 from backend.validation import build_cron_trigger
 
@@ -59,7 +61,7 @@ def catch_up_schedules() -> None:
         row = conn.execute("SELECT value FROM app_state WHERE key = 'last_alive'").fetchone()
         jobs = conn.execute(
             """SELECT id, schedule_cron, updated_at,
-                      (SELECT MAX(started_at) FROM job_runs WHERE job_id = jobs.id) AS last_run
+                      (SELECT MAX(started_at) FROM job_runs WHERE job_id = jobs.id AND dry_run = 0) AS last_run
                FROM jobs WHERE schedule_enabled = 1 AND schedule_cron != ''"""
         ).fetchall() if row else []
     finally:
@@ -162,6 +164,10 @@ def load_schedules():
 
     # Remember when the app was last running, to spot runs missed while it was down
     scheduler.add_job(_save_last_alive, IntervalTrigger(minutes=1), id="last_alive", replace_existing=True)
+
+    # Checked hourly rather than run daily, so restarts cannot keep postponing them
+    for task, name in ((back_up_if_due, "auto_backup"), (alert_stale_jobs, "stale_alerts")):
+        scheduler.add_job(task, IntervalTrigger(hours=1), id=name, next_run_time=datetime.now(UTC), replace_existing=True)
 
     # Daily run/log retention pruning (when configured)
     if RUN_RETENTION_DAYS > 0:

@@ -58,8 +58,31 @@ RUN_RETENTION_DAYS = int(os.environ.get("RYNCTL_RUN_RETENTION_DAYS", 0))  # 0 = 
 MAX_CONCURRENT_JOBS = max(int(os.environ.get("RYNCTL_MAX_CONCURRENT_JOBS", 2)), 1)
 # A scheduled run that starts late still runs within this window; after it, the run is recorded as missed
 SCHEDULE_GRACE_SECS = max(int(os.environ.get("RYNCTL_SCHEDULE_GRACE_MINUTES", 60)), 1) * 60
-WEBHOOK_URL = os.environ.get("RYNCTL_WEBHOOK_URL", "")          # POST on failure
-WEBHOOK_EVENTS = os.environ.get("RYNCTL_WEBHOOK_EVENTS", "failure")  # failure,success,all
+WEBHOOK_URL = os.environ.get("RYNCTL_WEBHOOK_URL", "").strip()
+WEBHOOK_EVENTS = os.environ.get("RYNCTL_WEBHOOK_EVENTS", "").strip().lower() or "failure"  # failure, success, or all
+
+# Chat and email alerts. Each channel is on once its settings are filled in.
+NOTIFY_EVENTS = os.environ.get("RYNCTL_NOTIFY_EVENTS", "").strip().lower() or "failure"  # failure, success, or all
+SLACK_WEBHOOK_URL = os.environ.get("RYNCTL_SLACK_WEBHOOK_URL", "").strip()
+DISCORD_WEBHOOK_URL = os.environ.get("RYNCTL_DISCORD_WEBHOOK_URL", "").strip()
+TELEGRAM_BOT_TOKEN = os.environ.get("RYNCTL_TELEGRAM_BOT_TOKEN", "").strip()
+TELEGRAM_CHAT_ID = os.environ.get("RYNCTL_TELEGRAM_CHAT_ID", "").strip()
+SMTP_HOST = os.environ.get("RYNCTL_SMTP_HOST", "").strip()
+SMTP_PORT = int(os.environ.get("RYNCTL_SMTP_PORT") or 587)
+SMTP_SECURITY = os.environ.get("RYNCTL_SMTP_SECURITY", "").strip().lower() or "starttls"  # starttls, ssl, or none
+SMTP_USER = os.environ.get("RYNCTL_SMTP_USER", "").strip()
+SMTP_PASSWORD = os.environ.get("RYNCTL_SMTP_PASSWORD", "")
+SMTP_FROM = os.environ.get("RYNCTL_SMTP_FROM", "").strip() or SMTP_USER
+EMAIL_TO = [address.strip() for address in os.environ.get("RYNCTL_EMAIL_TO", "").split(",") if address.strip()]
+if SMTP_SECURITY not in ("starttls", "ssl", "none"):
+    # Guessing here could send the mail password unencrypted.
+    raise RuntimeError("RYNCTL_SMTP_SECURITY must be starttls, ssl, or none")
+
+# ---------------------------------------------------------------------------
+# Automatic database backups
+# ---------------------------------------------------------------------------
+BACKUP_KEEP = max(int(os.environ.get("RYNCTL_BACKUP_KEEP") or 7), 0)  # daily copies to keep, 0 = off
+BACKUP_DIR = os.environ.get("RYNCTL_BACKUP_DIR", "").strip()  # empty = {DATA_DIR}/backups
 
 # ---------------------------------------------------------------------------
 # Metrics

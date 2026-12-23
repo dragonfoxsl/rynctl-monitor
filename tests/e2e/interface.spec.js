@@ -147,7 +147,7 @@ test.describe("Interface", () => {
     const name = `Fails ${Date.now()}`;
     await addJob(page, { name, source: "/tmp/rynctl-no-such-folder/", destination: "/tmp/rynctl-form-dst/" });
     await page.goto("/#jobs");
-    await page.getByRole("button", { name: `Run ${name}` }).click();
+    await page.getByRole("button", { name: `Run ${name}`, exact: true }).click();
     await page.getByRole("button", { name: `History ${name}` }).click();
 
     const row = page.getByRole("row", { name: new RegExp(name) });

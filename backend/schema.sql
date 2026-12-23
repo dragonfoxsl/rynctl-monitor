@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     retry_max        INTEGER DEFAULT 0,
     retry_delay      INTEGER DEFAULT 30,
     max_runtime      INTEGER DEFAULT 0,
+    alert_after_days INTEGER DEFAULT 0,
+    stale_alerted_at TEXT,
     created_by       INTEGER REFERENCES users(id),
     created_at       TEXT DEFAULT (datetime('now')),
     updated_at       TEXT DEFAULT (datetime('now'))
@@ -49,6 +51,7 @@ CREATE TABLE IF NOT EXISTS job_runs (
     job_id            INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
     status            TEXT DEFAULT 'running',
     attempt           INTEGER DEFAULT 1,
+    dry_run           INTEGER DEFAULT 0,
     started_at        TEXT DEFAULT (datetime('now')),
     finished_at       TEXT,
     exit_code         INTEGER,

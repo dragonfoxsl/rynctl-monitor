@@ -94,12 +94,57 @@ on directories that untrusted people can write to.
 - Webhooks now also fire for missed, interrupted, and refused runs.
 - Changing a user's password signs out their other sessions.
 
+## Upgrading From v0.1.1 To v0.2.0
+
+- A copy of the database is made every day in `/data/backups`, keeping seven. Set
+  `RYNCTL_BACKUP_KEEP=0` to turn this off.
+- The webhook payload has a new `message` field, and two new events: `stale` and
+  `backup_failed`. They have no `run` object, and `failure` or `all` includes them.
+- Run history lists include dry runs, marked with `dry_run`. Totals leave them out.
+- `RYNCTL_RUN_RETENTION_DAYS` now keeps each job's last successful run.
+
+## Alerts
+
+Fill in the settings of the channels you want, restart, then use **Send Test Alert**
+under Settings. Addresses and tokens are never shown in the interface or the log.
+
+- **Slack:** create an app with an incoming webhook and set `RYNCTL_SLACK_WEBHOOK_URL`.
+- **Discord:** in the channel's settings, add a webhook under Integrations and set
+  `RYNCTL_DISCORD_WEBHOOK_URL`.
+- **Telegram:** create a bot with `@BotFather`, send it a message, and set
+  `RYNCTL_TELEGRAM_BOT_TOKEN` and `RYNCTL_TELEGRAM_CHAT_ID`.
+- **Email:** set `RYNCTL_SMTP_HOST`, `RYNCTL_EMAIL_TO`, and the sign-in your provider
+  needs. Gmail and similar services want an app password, not your normal one.
+
+Failed runs only alert if something runs. To hear about a job that has gone quiet,
+set **Alert After Days Without Success** on it. It checks hourly, alerts once when the
+limit passes, and repeats each time that many days pass again.
+
+None of this works while the app itself is down, so also watch `/api/health` from
+another machine.
+
 ## Missed Schedules
 
 If the app was down or busy at a scheduled time, the job runs once as soon as it
 can, up to `RYNCTL_SCHEDULE_GRACE_MINUTES` late. Anything older is not run. It is
 recorded as a failed run with exit code `-5` and sent to the webhook, so a gap in
 backups is never silent.
+
+## Automatic Database Backups
+
+The app copies its database once a day to `/data/backups/rynctl_auto_<date>_<time>.db`
+and keeps the newest seven. A copy on the same disk does not survive losing that disk,
+so mount a folder from another one and point `RYNCTL_BACKUP_DIR` at it. UID `10001`
+must be able to write there, and jobs are not allowed to use it.
+
+The copies hold password hashes and job settings, but not run logs or SSH keys. To
+restore one, copy it out and upload it under Settings:
+
+```bash
+docker compose cp rynctl-monitor:/data/backups/ ./rynctl-backups
+```
+
+If a copy fails, an alert goes out at most once a day.
 
 ## Backup And Restore Drill
 
@@ -177,7 +222,8 @@ Alert on:
 
 The `docker-publish.yml` workflow runs backend tests, frontend audit/build,
 e2e package audit, and the Dockerized browser suite before publishing a tag to
-GHCR.
+GHCR. It then publishes a GitHub release with that version's section of `CHANGELOG.md`, so
+write the section before tagging.
 
 Release:
 

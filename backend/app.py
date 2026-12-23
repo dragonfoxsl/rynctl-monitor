@@ -15,7 +15,7 @@ from backend.database import init_db
 from backend.job_runner import load_retries, start_runner, stop_runner
 from backend.logging_config import setup_logging
 from backend.middleware import CSRFMiddleware, RateLimitMiddleware, RequestLoggingMiddleware, SecurityHeadersMiddleware
-from backend.routes import auth, backup, crontab, health, jobs, metrics_route, runs, stats, transfer, users
+from backend.routes import auth, backup, crontab, health, jobs, metrics_route, notifications, runs, stats, transfer, users
 from backend.rsync import recover_running_jobs
 from backend.scheduler import catch_up_schedules, load_schedules, scheduler
 
@@ -111,6 +111,7 @@ app.include_router(crontab.router)
 app.include_router(users.router)
 app.include_router(backup.router)
 app.include_router(metrics_route.router)
+app.include_router(notifications.router)
 
 
 # ---------------------------------------------------------------------------

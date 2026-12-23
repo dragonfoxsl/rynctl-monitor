@@ -226,7 +226,7 @@ export function CreateJob({ job, readOnly, onClose, onSaved }) {
       flags: selectedFlags.join(' '), exclude: g('jf-exclude'), bwlimit: g('jf-bwlimit'),
       customFlags: g('jf-custom-flags'), tags: g('jf-tags'),
       retryMax: g('jf-retry-max'), retryDelay: g('jf-retry-delay'), maxRuntime: g('jf-max-runtime'),
-      schedule: g('jf-schedule'),
+      schedule: g('jf-schedule'), alertDays: g('jf-alert-days'),
     };
   }, [selectedFlags]);
 
@@ -270,6 +270,7 @@ export function CreateJob({ job, readOnly, onClose, onSaved }) {
       retry_max: toInt(fd.retryMax, 0), retry_delay: toInt(fd.retryDelay, 30),
       max_runtime: toInt(fd.maxRuntime, 0),
       schedule_cron: fd.schedule, schedule_enabled: scheduleEnabled ? 1 : 0,
+      alert_after_days: toInt(fd.alertDays, 0),
     };
 
     setSaving(true);
@@ -511,6 +512,10 @@ export function CreateJob({ job, readOnly, onClose, onSaved }) {
                   Schedule is disabled. Enable the toggle above to activate.
                 </div>
               )}
+              <div style={{ marginTop: 20, paddingTop: 20, borderTop: '1px solid var(--border-primary)' }}>
+                <FormField id="jf-alert-days" label="Alert After Days Without Success" value={job?.alert_after_days ?? 0} placeholder="0" type="number"
+                  hint="Warns you if the job stops working or stops running, even with its schedule off. 0 turns this off." />
+              </div>
             </div>
           </div>
 

@@ -4,7 +4,7 @@ import { failureSummary, formatBytes, formatNumber, timeAgo } from '../lib/utils
 import { stats, runs, openLog, isReadonly, navigate, runJob } from '../lib/store';
 import { usePolling } from '../lib/hooks';
 import { Button, PageHeader } from '../components/Button';
-import { StatusDot } from '../components/StatusBadge';
+import { DryRunTag, StatusDot } from '../components/StatusBadge';
 import { LogDialog } from '../components/LogDialog';
 import { WeekChart } from '../components/WeekChart';
 import { showToast } from '../components/Toast';
@@ -96,7 +96,7 @@ export function Dashboard() {
               <span style={{ width: 76, flexShrink: 0 }}><StatusDot status={r.status} /></span>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: 'block', fontSize: 14, fontWeight: 500, color: 'var(--text-primary)', fontFamily: 'var(--font-sans)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {r.job_name}
+                  {r.job_name}{!!r.dry_run && <DryRunTag />}
                 </span>
                 <span style={{ ...small, display: 'block', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', ...(r.status === 'failed' ? { color: 'var(--error-text)' } : {}) }}>
                   {timeAgo(r.started_at)} · {r.status === 'failed' ? failureSummary(r) : formatBytes(r.bytes_transferred)}

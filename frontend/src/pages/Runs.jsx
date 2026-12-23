@@ -6,7 +6,7 @@ import { usePolling } from '../lib/hooks';
 import { Icon } from '../lib/icons';
 import { Button, PageHeader } from '../components/Button';
 import { LogDialog } from '../components/LogDialog';
-import { StatusBadge } from '../components/StatusBadge';
+import { DryRunTag, StatusBadge } from '../components/StatusBadge';
 import { SearchInput } from '../components/SearchInput';
 import { showToast } from '../components/Toast';
 
@@ -83,7 +83,7 @@ export function Runs() {
             {runs.map(r => (
               <tr key={r.id}>
                 <td class="cell-title">
-                  {r.job_name}
+                  {r.job_name}{!!r.dry_run && <DryRunTag />}
                   {r.status === 'failed' && (
                     <div style={{
                       marginTop: 4, fontSize: 12, fontWeight: 400, lineHeight: 1.5, color: 'var(--error-text)',

@@ -34,7 +34,7 @@ test.describe("Job form", () => {
     await expect(page.locator("#jf-name")).toHaveValue(name);
     await page.getByRole("button", { name: "Create Job" }).click();
 
-    await page.getByRole("button", { name: `Run ${name}` }).click();
+    await page.getByRole("button", { name: `Run ${name}`, exact: true }).click();
     const { id } = await findJob(page, name);
     await expect
       .poll(async () => (await (await page.request.get(`/api/jobs/${id}/runs`)).json())[0]?.status)
@@ -55,7 +55,7 @@ test.describe("Job form", () => {
     await page.locator("#jf-source").fill("/usr/bin/");
     await page.getByRole("button", { name: "Create Job" }).click();
 
-    await page.getByRole("button", { name: `Run ${name}` }).click();
+    await page.getByRole("button", { name: `Run ${name}`, exact: true }).click();
     const job = await findJob(page, name);
     expect(job.bandwidth_limit).toBe("1");
     await page.getByRole("button", { name: `Stop ${name}` }).click();

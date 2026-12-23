@@ -5,8 +5,13 @@ import { openLog } from '../lib/store';
 import { StatusBadge } from './StatusBadge';
 import { Modal } from './Modal';
 
-/** Shows a run's log and follows it while the run is in progress. */
-export function LogDialog({ run }) {
+const closeLog = () => { openLog.value = null; };
+
+/**
+ * Shows a run's log and follows it while the run is in progress.
+ * `summary` turns the finished log into a line shown above it.
+ */
+export function LogDialog({ run, title, summary, footer, onClose = closeLog }) {
   const [log, setLog] = useState(null);
   const [error, setError] = useState('');
   const preRef = useRef(null);
@@ -45,13 +50,19 @@ export function LogDialog({ run }) {
   };
 
   return (
-    <Modal title={`${run.job_name} · Run #${run.id}`} icon={<StatusBadge status={log?.status || run.status} />}
-      onClose={() => { openLog.value = null; }} maxWidth={960} bodyStyle={{ padding: 0, display: 'flex', flexDirection: 'column' }}>
+    <Modal title={title || `${run.job_name} · ${run.dry_run ? 'Dry run' : 'Run'} #${run.id}`} icon={<StatusBadge status={log?.status || run.status} />}
+      onClose={onClose} footer={footer} maxWidth={960} bodyStyle={{ padding: 0, display: 'flex', flexDirection: 'column' }}>
       {run.status === 'failed' && (
         <div style={{
           padding: '12px 24px', background: 'var(--error-light)', color: 'var(--error-text)',
           fontFamily: 'var(--font-sans)', fontSize: 13, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
         }}>{failureSummary(run)}</div>
+      )}
+      {summary && log?.status === 'success' && (
+        <div role="status" style={{
+          padding: '12px 24px', background: 'var(--accent-light)', color: 'var(--accent-text)',
+          fontFamily: 'var(--font-sans)', fontSize: 14, fontWeight: 500,
+        }}>{summary(log.content)}</div>
       )}
       {error && <div role="alert" style={{ padding: '12px 24px', color: 'var(--error-text)', fontFamily: 'var(--font-sans)', fontSize: 13 }}>{error}</div>}
       <pre ref={preRef} tabIndex={0} aria-label="Log output" onScroll={onScroll} style={{

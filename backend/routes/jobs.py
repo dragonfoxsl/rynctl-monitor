@@ -9,11 +9,19 @@ from fastapi import APIRouter, HTTPException, Request
 
 from backend.config import JOB_TIMEOUT_SECS
 from backend.database import get_db, log_audit
-from backend.job_runner import enqueue_job, queued_jobs, release_job_deletion, reserve_job_deletion, stop_job
+from backend.job_runner import (
+    DRY_RUN,
+    enqueue_job,
+    queued_jobs,
+    release_job_deletion,
+    reserve_job_deletion,
+    stop_job,
+)
 from backend.models import JobPayload
 from backend.rsync import build_rsync_command
 from backend.scheduler import next_runs, schedule_job, unschedule_job
 from backend.security import require_auth, require_role
+from backend.stale import stale_jobs
 from backend.validation import validate_cron_expression, validate_job_payload, validate_schedule
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
@@ -22,7 +30,7 @@ router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 _UPDATABLE = [
     "name", "source", "destination", "remote_host", "ssh_port", "ssh_key",
     "flags", "exclude_patterns", "bandwidth_limit", "custom_flags", "tags",
-    "schedule_cron", "schedule_enabled", "retry_max", "retry_delay", "max_runtime",
+    "schedule_cron", "schedule_enabled", "retry_max", "retry_delay", "max_runtime", "alert_after_days",
 ]
 
 
@@ -38,14 +46,16 @@ async def list_jobs(request: Request, tag: str = None):
     try:
         rows = conn.execute("""
             SELECT j.*,
-                   (SELECT status FROM job_runs WHERE job_id = j.id ORDER BY id DESC LIMIT 1) AS last_status,
-                   (SELECT started_at FROM job_runs WHERE job_id = j.id ORDER BY id DESC LIMIT 1) AS last_run,
-                   (SELECT COUNT(*) FROM job_runs WHERE job_id = j.id) AS total_runs,
-                   (SELECT COALESCE(SUM(bytes_transferred), 0) FROM job_runs WHERE job_id = j.id) AS total_data
+                   (SELECT status FROM job_runs WHERE job_id = j.id AND dry_run = 0 ORDER BY id DESC LIMIT 1) AS last_status,
+                   (SELECT started_at FROM job_runs WHERE job_id = j.id AND dry_run = 0 ORDER BY id DESC LIMIT 1) AS last_run,
+                   (SELECT COUNT(*) FROM job_runs WHERE job_id = j.id AND dry_run = 0) AS total_runs,
+                   (SELECT COALESCE(SUM(bytes_transferred), 0) FROM job_runs WHERE job_id = j.id AND dry_run = 0) AS total_data
             FROM jobs j ORDER BY j.id DESC
         """).fetchall()
+        stale = {job["id"] for job in stale_jobs(conn)}
         result = [
-            {**dict(r), "active": r["id"] in active, "next_run": upcoming.get(r["id"])} for r in rows
+            {**dict(r), "active": r["id"] in active, "next_run": upcoming.get(r["id"]), "stale": r["id"] in stale}
+            for r in rows
         ]
 
         # Filter by tag if specified
@@ -94,8 +104,9 @@ async def create_job(payload: JobPayload, request: Request):
         cur = conn.execute(
             """INSERT INTO jobs (name, source, destination, remote_host, ssh_port, ssh_key,
                    flags, exclude_patterns, bandwidth_limit, custom_flags, tags,
-                   schedule_cron, schedule_enabled, retry_max, retry_delay, max_runtime, created_by)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   schedule_cron, schedule_enabled, retry_max, retry_delay, max_runtime,
+                   alert_after_days, created_by)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 body["name"], body["source"], body["destination"],
                 body.get("remote_host", ""), body.get("ssh_port", ""),
@@ -104,7 +115,7 @@ async def create_job(payload: JobPayload, request: Request):
                 body.get("custom_flags", ""), body.get("tags", ""),
                 body.get("schedule_cron", ""), body.get("schedule_enabled", 0),
                 body.get("retry_max", 0), body.get("retry_delay", 30),
-                body.get("max_runtime", JOB_TIMEOUT_SECS),
+                body.get("max_runtime", JOB_TIMEOUT_SECS), body["alert_after_days"],
                 user["id"],
             ),
         )
@@ -210,25 +221,45 @@ async def delete_job(job_id: int, request: Request):
     return {"ok": True}
 
 
-@router.post("/{job_id}/run")
-async def run_job(job_id: int, request: Request):
-    """Trigger an immediate rsync run in a background thread."""
-    user = require_role(request, "admin", "rsync")
+def _start(job_id: int, source: str) -> tuple[str, int]:
+    """Queue a job and return its name and the id of its latest run so far."""
     conn = get_db()
     try:
-        job = conn.execute("SELECT id, name FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        job = conn.execute(
+            "SELECT name, (SELECT MAX(id) FROM job_runs WHERE job_id = jobs.id) AS last_run FROM jobs WHERE id = ?",
+            (job_id,),
+        ).fetchone()
         if not job:
             raise HTTPException(status_code=404, detail="Job not found")
     finally:
         conn.close()
 
-    state = enqueue_job(job_id, source="manual")
+    state = enqueue_job(job_id, source=source)
     if state == "running":
         raise HTTPException(status_code=409, detail="Job is already running")
     if state == "queued":
         raise HTTPException(status_code=409, detail="Job is already queued")
-    log_audit(user, "job_run", "job", str(job_id), f"Manual run of '{job['name']}'")
+    return job["name"], job["last_run"] or 0
+
+
+@router.post("/{job_id}/run")
+async def run_job(job_id: int, request: Request):
+    """Trigger an immediate rsync run in a background thread."""
+    user = require_role(request, "admin", "rsync")
+    name, _ = _start(job_id, "manual")
+    log_audit(user, "job_run", "job", str(job_id), f"Manual run of '{name}'")
     return {"ok": True, "message": "Job queued"}
+
+
+@router.post("/{job_id}/dry-run")
+async def dry_run_job(job_id: int, request: Request):
+    """Show what a run would change without changing anything.
+
+    The dry run is the job's first run with an id above `after`."""
+    user = require_role(request, "admin", "rsync")
+    name, after = _start(job_id, DRY_RUN)
+    log_audit(user, "job_dry_run", "job", str(job_id), f"Dry run of '{name}'")
+    return {"ok": True, "after": after}
 
 
 @router.post("/{job_id}/stop")

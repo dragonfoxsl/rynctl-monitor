@@ -7,9 +7,10 @@ import logging
 import os
 import sqlite3
 import threading
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
+from backend.config import BACKUP_DIR as BACKUP_DIR_SETTING
 from backend.security import hash_password
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,7 @@ else:
 
 LOGS_DIR = DATA_DIR / "logs"
 DB_PATH = DATA_DIR / "rynctl.db"
+BACKUP_DIR = Path(BACKUP_DIR_SETTING) if BACKUP_DIR_SETTING else DATA_DIR / "backups"
 _maintenance_condition = threading.Condition()
 _active_connections = 0
 _maintenance_active = False
@@ -98,6 +100,13 @@ def private_file(path: Path) -> None:
     path.chmod(0o600)
 
 
+def copy_database(source: sqlite3.Connection, target_path: Path) -> None:
+    """Write a consistent copy of an open database to a file only the app's user can read."""
+    private_file(target_path)
+    with closing(sqlite3.connect(str(target_path))) as target:
+        source.backup(target)
+
+
 def init_db():
     """Create tables and seed the default admin user if needed."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -128,7 +137,10 @@ def prepare_database(conn: sqlite3.Connection) -> None:
     _migrate_column(conn, "jobs", "retry_max", "INTEGER DEFAULT 0")
     _migrate_column(conn, "jobs", "retry_delay", "INTEGER DEFAULT 30")
     _migrate_column(conn, "jobs", "max_runtime", "INTEGER DEFAULT 0")
+    _migrate_column(conn, "jobs", "alert_after_days", "INTEGER DEFAULT 0")
+    _migrate_column(conn, "jobs", "stale_alerted_at", "TEXT")
     _migrate_column(conn, "job_runs", "attempt", "INTEGER DEFAULT 1")
+    _migrate_column(conn, "job_runs", "dry_run", "INTEGER DEFAULT 0")
     _migrate_column(conn, "users", "failed_login_attempts", "INTEGER DEFAULT 0")
     _migrate_column(conn, "users", "lockout_until", "TEXT")
 
@@ -191,7 +203,8 @@ def log_audit(user: dict | None, action: str, target_type: str = "", target_id: 
 
 def prune_old_runs(retention_days: int) -> int:
     """Delete job_runs finished more than retention_days ago and remove their
-    log files. retention_days <= 0 disables pruning (returns 0)."""
+    log files. retention_days <= 0 disables pruning (returns 0). Each job keeps its
+    last successful run, which shows how old its newest good copy is."""
     if retention_days <= 0:
         return 0
 
@@ -200,7 +213,9 @@ def prune_old_runs(retention_days: int) -> int:
         rows = conn.execute(
             "SELECT id, log_file FROM job_runs "
             "WHERE finished_at IS NOT NULL "
-            "AND finished_at < datetime('now', ?)",
+            "AND finished_at < datetime('now', ?) "
+            "AND id NOT IN (SELECT MAX(id) FROM job_runs "
+            "               WHERE status = 'success' AND dry_run = 0 GROUP BY job_id)",
             (f"-{int(retention_days)} days",),
         ).fetchall()
         if not rows:

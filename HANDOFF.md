@@ -43,6 +43,13 @@
 
 ## Latest Verification
 
+- 2026-12-23, v0.2.0: dry runs, alerts to Slack, Discord, Telegram, and email, an alert
+  for jobs with no successful run in a set number of days, and daily database copies.
+  Images are built for ARM64 too, and tag builds publish the matching `CHANGELOG.md`
+  section as a GitHub release, failing if there is none. Message formats were checked
+  against local test servers, not the real chat services.
+  Full run: 207/207 backend, 61/61 e2e, audits clean.
+
 - 2026-12-23, production re-check: schedules missed by a short outage run late and
   longer gaps are recorded and reported, every kind of failed run sends the webhook,
   imports are all-or-nothing, and logs can be followed live. Health returns 503 when
