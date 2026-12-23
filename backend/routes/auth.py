@@ -97,7 +97,7 @@ async def logout(request: Request):
     if user:
         conn = get_db()
         try:
-            conn.execute("DELETE FROM sessions WHERE token = ?", (user["token"],))
+            conn.execute("DELETE FROM sessions WHERE token = ?", (user["token_hash"],))
             conn.commit()
         finally:
             conn.close()

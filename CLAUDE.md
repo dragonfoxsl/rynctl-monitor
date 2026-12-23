@@ -59,7 +59,7 @@ pytest
 | `security.py` | PBKDF2-SHA256 (100k iterations), 64-char hex session tokens, CSRF tokens, role checks |
 | `middleware.py` | SecurityHeadersMiddleware, RateLimitMiddleware (per-IP sliding window), CSRFMiddleware, RequestLoggingMiddleware |
 | `rsync.py` | `build_rsync_command()`, `parse_rsync_stats()`, `run_rsync_job()` (subprocess + timeout + retry) |
-| `job_runner.py` | Thread-safe queue + single worker thread, `enqueue_job()`, prevents duplicate/concurrent runs |
+| `job_runner.py` | Thread-safe queue + `RYNCTL_MAX_CONCURRENT_JOBS` worker threads, `enqueue_job()`, `stop_job()`, prevents duplicate/concurrent runs |
 | `scheduler.py` | APScheduler cron triggers, `schedule_job()`, `load_schedules()` on startup |
 | `models.py` | Pydantic request models (LoginRequest, JobPayload, SSHTestRequest, BrowseRequest, etc.) |
 | `metrics.py` | Prometheus-compatible exporter (counters, gauges, histograms, thread-safe) |
@@ -73,7 +73,7 @@ pytest
 | Route file | Endpoints |
 |------------|-----------|
 | `auth.py` | POST login/logout, GET me/csrf — session cookie auth, account lockout (5 failures → 15min) |
-| `jobs.py` | CRUD + run trigger + preview + per-job runs — joins latest run status, supports tag filtering |
+| `jobs.py` | CRUD + run trigger + stop + preview + per-job runs — joins latest run status, supports tag filtering |
 | `runs.py` | GET recent runs (25), GET run log (50KB cap, tail if larger) |
 | `stats.py` | Dashboard: totals, success rate, 7-day daily breakdown |
 | `users.py` | Admin CRUD — password strength validation (8+ chars, mixed case + digit) |
@@ -117,7 +117,7 @@ Built assets → `static/dist/`, served by FastAPI with Brotli/Gzip content nego
 7. Send webhook if configured
 8. Log to `{DATA_DIR}/logs/job_{id}_{timestamp}.log`
 
-Exit codes: 0=success, -1=exception, -2=timeout, -3=stale/interrupted
+Exit codes: 0=success, -1=exception, -2=timeout, -3=stale/interrupted, -4=stopped by user
 
 ### Database Schema (SQLite)
 
@@ -154,6 +154,7 @@ Schema auto-applied on first startup. New columns added via `ALTER TABLE IF NOT 
 | `RYNCTL_MAX_LOGIN_ATTEMPTS` | `5` | Lockout threshold |
 | `RYNCTL_LOCKOUT_MINUTES` | `15` | Lockout duration |
 | `RYNCTL_JOB_TIMEOUT` | `0` | Job timeout (0=disabled) |
+| `RYNCTL_MAX_CONCURRENT_JOBS` | `2` | Jobs that may run at the same time |
 | `RYNCTL_RUN_RETENTION_DAYS` | `0` | Prune job_runs + logs older than N days (0=keep forever) |
 | `RYNCTL_WEBHOOK_URL` | — | POST on job finish (empty=disabled) |
 | `RYNCTL_WEBHOOK_EVENTS` | `failure` | `failure`, `success`, or `all` |
@@ -163,13 +164,13 @@ Schema auto-applied on first startup. New columns added via `ALTER TABLE IF NOT 
 ## Security
 
 - **Passwords**: PBKDF2-SHA256, 100k iterations, random 16-byte salt
-- **Sessions**: 64-char hex tokens, HMAC-signed HttpOnly cookies (`token.signature`), SameSite=Lax, optional Secure
-- **Single-process**: job runner (one worker thread) + rate limiter are per-process — run a single Uvicorn worker
+- **Sessions**: 64-char hex tokens, stored as SHA-256 hashes, HMAC-signed HttpOnly cookies (`token.signature`), SameSite=Lax, optional Secure
+- **Single-process**: job runner (worker threads) + rate limiter are per-process — run a single Uvicorn worker
 - **CSRF**: Separate per-session tokens, required on all mutations (except login)
 - **Rate limiting**: Per-IP sliding window (60s), configurable RPM
 - **Account lockout**: 5 failed attempts → 15min lockout
 - **Path browsing**: Validated against BROWSE_ROOTS whitelist + symlink resolution
-- **Subprocess**: rsync commands built from validated job data (`ssh_port` numeric, `-e`/`--rsh`/`--rsync-path` rejected in flags, including clustered short flags such as `-ae`), `--stats` always appended
+- **Subprocess**: rsync commands built from validated job data (`ssh_port` numeric, `-e`/`--rsh`/`--rsync-path` rejected in flags, including clustered short flags such as `-ae`), `--stats` always appended. `ssh_key` and hosts cannot carry extra ssh options, and jobs cannot use paths inside the data directory; checked on save and again on each run
 
 ## Key Conventions
 

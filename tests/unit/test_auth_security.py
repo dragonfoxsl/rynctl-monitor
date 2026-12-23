@@ -1,3 +1,4 @@
+import hashlib
 from datetime import timedelta
 
 from backend.time_utils import format_db_timestamp, utc_now
@@ -109,11 +110,23 @@ def test_login_lockout_persists_in_database(client, db):
 
 
 def test_expired_session_is_rejected(client, auth_headers, db):
-    # Cookie value is 'token.signature'; the DB row is keyed by the raw token.
+    # Cookie value is 'token.signature'; the DB row is keyed by the token's hash.
     token = client.cookies.get("session_token").rpartition(".")[0]
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
     expired = format_db_timestamp(utc_now() - timedelta(days=1))
-    db.execute("UPDATE sessions SET expires_at = ? WHERE token = ?", (expired, token))
+    db.execute("UPDATE sessions SET expires_at = ? WHERE token = ?", (expired, token_hash))
     db.commit()
 
     me = client.get("/api/auth/me")
     assert me.status_code == 401
+
+
+def test_stored_session_token_cannot_be_used_to_sign_in(client, auth_headers, db):
+    stored = db.execute("SELECT token FROM sessions").fetchone()["token"]
+    raw_token = client.cookies.get("session_token").rpartition(".")[0]
+    client.cookies.clear()
+
+    leaked = client.get("/api/auth/me", headers={"Authorization": f"Bearer {stored}"})
+    assert leaked.status_code == 401
+    control = client.get("/api/auth/me", headers={"Authorization": f"Bearer {raw_token}"})
+    assert control.status_code == 200

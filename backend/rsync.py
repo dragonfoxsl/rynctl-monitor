@@ -5,24 +5,36 @@ supports automatic retries and webhook notifications.
 """
 
 import logging
+import os
 import re
 import shlex
+import signal
 import subprocess
 import threading
 from pathlib import Path
 from typing import NamedTuple
+
+from fastapi import HTTPException
 
 from backend.config import JOB_TIMEOUT_SECS
 from backend.database import LOGS_DIR, get_db
 from backend.metrics import metrics
 from backend.notifications import send_webhook
 from backend.time_utils import utc_now
+from backend.validation import validate_job_payload
 
 logger = logging.getLogger(__name__)
 
 RUN_TIMEOUT_EXIT_CODE = -2
 STALE_RUN_EXIT_CODE = -3
+STOPPED_RUN_EXIT_CODE = -4
+STOP_GRACE_SECS = 10
 _run_lock = threading.Lock()
+
+# Running rsync processes by job id, and the jobs a user has asked to stop.
+_active_lock = threading.Lock()
+_active: dict[int, subprocess.Popen] = {}
+_stop_requests: set[int] = set()
 
 
 class RetryScheduled(NamedTuple):
@@ -31,12 +43,61 @@ class RetryScheduled(NamedTuple):
     delay: int
 
 
+def _signal_group(proc: subprocess.Popen, sig: int) -> None:
+    """Signal rsync and the ssh processes it started."""
+    try:
+        os.killpg(proc.pid, sig)
+    except ProcessLookupError:
+        pass
+
+
+def _terminate(job_id: int, proc: subprocess.Popen) -> None:
+    """Ask a run to exit, then force it if it is still going after the grace period."""
+    _signal_group(proc, signal.SIGTERM)
+
+    def _force():
+        with _active_lock:
+            if _active.get(job_id) is proc:
+                _signal_group(proc, signal.SIGKILL)
+
+    timer = threading.Timer(STOP_GRACE_SECS, _force)
+    timer.daemon = True
+    timer.start()
+
+
+def request_stop(job_id: int) -> None:
+    """Stop a job's current run, including one whose process has not started yet."""
+    with _active_lock:
+        _stop_requests.add(job_id)
+        proc = _active.get(job_id)
+        if proc:
+            _terminate(job_id, proc)
+
+
+def stop_requested(job_id: int) -> bool:
+    with _active_lock:
+        return job_id in _stop_requests
+
+
+def clear_stop(job_id: int) -> None:
+    with _active_lock:
+        _stop_requests.discard(job_id)
+
+
+def terminate_active_runs() -> None:
+    """End every rsync on shutdown so none outlives the app."""
+    with _active_lock:
+        for proc in _active.values():
+            _signal_group(proc, signal.SIGTERM)
+
+
 def build_rsync_command(job: dict) -> list[str]:
     """Convert a job dict into an rsync command-line argument list."""
+    # Checked again here because saved jobs may predate the current rules, and
+    # because a path can become a symlink after the job was saved.
+    job = validate_job_payload(dict(job))
     cmd = ["rsync"]
-
-    flags = job.get("flags") or "-avh"
-    cmd.append(flags)
+    cmd.extend(shlex.split(job.get("flags") or "-avh"))
 
     # --exclude patterns (one per line or comma-separated)
     if job.get("exclude_patterns"):
@@ -191,23 +252,39 @@ def run_rsync_job(job_id: int, attempt: int = 1):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                errors="replace",
+                start_new_session=True,
             )
+            with _active_lock:
+                _active[job_id] = proc
+                if job_id in _stop_requests:
+                    _terminate(job_id, proc)
             timed_out = False
             try:
                 full_output, _ = proc.communicate(timeout=max_runtime if max_runtime > 0 else None)
             except subprocess.TimeoutExpired:
                 timed_out = True
-                proc.kill()
+                _signal_group(proc, signal.SIGKILL)
                 full_output, _ = proc.communicate()
+            finally:
+                with _active_lock:
+                    _active.pop(job_id, None)
+            stopped = proc.returncode != 0 and stop_requested(job_id)
 
             log_f.write(full_output or "")
-            if timed_out:
+            if stopped:
+                log_f.write("\nStopped by user\n")
+            elif timed_out:
                 log_f.write(f"\nTimed out after {max_runtime} second(s)\n")
             log_f.flush()
 
         rsync_stats = parse_rsync_stats(full_output or "")
 
-        if timed_out:
+        if stopped:
+            status = "failed"
+            exit_code = STOPPED_RUN_EXIT_CODE
+            error_msg = "Stopped by user"
+        elif timed_out:
             status = "failed"
             exit_code = RUN_TIMEOUT_EXIT_CODE
             error_msg = f"Timed out after {max_runtime} second(s)"
@@ -248,6 +325,8 @@ def run_rsync_job(job_id: int, attempt: int = 1):
                     "error_message": error_msg, "bytes_transferred": rsync_stats["bytes_transferred"],
                     "files_transferred": rsync_stats["files_transferred"]}
 
+        if stopped:
+            return None
         if status == "failed":
             send_webhook(job, run_data, "failure")
             # Auto-retry if configured and attempts remain — hand the retry back
@@ -258,9 +337,11 @@ def run_rsync_job(job_id: int, attempt: int = 1):
         else:
             send_webhook(job, run_data, "success")
 
-    except Exception:
+    except Exception as exc:
         logger.exception("Unexpected job execution failure for job %d", job_id)
         metrics.inc("rynctl_job_runs_completed", labels={"status": "error"})
+        rejected = isinstance(exc, HTTPException)
+        error_msg = f"Job settings rejected: {exc.detail}" if rejected else "Unexpected job execution error"
 
         conn = get_db()
         try:
@@ -269,12 +350,12 @@ def run_rsync_job(job_id: int, attempt: int = 1):
                    SET status = 'failed', finished_at = datetime('now'),
                        exit_code = -1, error_message = ?
                    WHERE id = ?""",
-                ("Unexpected job execution error", run_id),
+                (error_msg, run_id),
             )
             conn.commit()
         finally:
             conn.close()
 
-        if retry_max > 0 and attempt < retry_max:
+        if not rejected and retry_max > 0 and attempt < retry_max:
             logger.info("Scheduling retry of job %d after exception in %ds", job_id, retry_delay)
             return RetryScheduled(attempt + 1, retry_delay)

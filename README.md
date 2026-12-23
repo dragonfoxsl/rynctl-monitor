@@ -33,6 +33,7 @@ A self-hosted web UI for managing, scheduling, and monitoring rsync jobs on Linu
 - **Run history & logs** — view every run's status, exit code, bytes transferred, and full log output
 - **Crontab import** — scan the system crontab for existing rsync entries and import them as jobs
 - **Retry on failure** — configure automatic retries with configurable delay per job
+- **Stop button** — stop a running job, or cancel one that is queued or waiting to retry
 - **Webhook notifications** — POST to a URL on job failure, success, or both
 - **Prometheus metrics** — expose `/api/metrics` for scraping job run counts and durations
 - **Role-based access** — three roles: `admin` (full control), `rsync` (run/create jobs), `readonly` (view only)
@@ -210,6 +211,7 @@ uppercase, lowercase, and a number.
 | `RYNCTL_RATE_LIMIT_RPM` | `120` | Maximum API requests per minute per IP |
 | `RYNCTL_BROWSE_ROOTS` | *(empty)* | Optional comma-separated local directory roots allowed for `/api/browse`; when empty, local browsing is unrestricted |
 | `RYNCTL_JOB_TIMEOUT` | `0` | Default maximum runtime for new jobs in seconds (0 = no timeout) |
+| `RYNCTL_MAX_CONCURRENT_JOBS` | `2` | How many jobs may run at the same time; further jobs wait in a queue |
 | `RYNCTL_RUN_RETENTION_DAYS` | `0` | Prune job runs and their log files older than N days (0 = keep forever) |
 | `RYNCTL_WEBHOOK_URL` | *(empty)* | URL to POST when a job finishes (leave empty to disable) |
 | `RYNCTL_WEBHOOK_EVENTS` | `failure` | Which events trigger the webhook: `failure`, `success`, or `all` |
@@ -263,7 +265,7 @@ The `admin` account is created on first run with the required
 `RYNCTL_ADMIN_PASSWORD`. The final admin cannot be demoted or deleted, and an
 admin cannot delete their own account.
 
-> **Deployment note:** the in-process job runner (a single worker thread) and the in-memory rate limiter are **per-process**. Run the app with a single Uvicorn worker. Running multiple workers would duplicate scheduled job execution and split rate-limit state across processes.
+> **Deployment note:** the in-process job runner (a small pool of worker threads) and the in-memory rate limiter are **per-process**. Run the app with a single Uvicorn worker. Running multiple workers would duplicate scheduled job execution and split rate-limit state across processes.
 
 ---
 
@@ -289,6 +291,7 @@ All API routes are prefixed with `/api`.
 | PUT | `/api/jobs/:id` | Update a job |
 | DELETE | `/api/jobs/:id` | Delete a job |
 | POST | `/api/jobs/:id/run` | Trigger a job run |
+| POST | `/api/jobs/:id/stop` | Stop a running job, or cancel a queued run or pending retry |
 | GET | `/api/runs` | List recent runs (with optional `job_id` filter) |
 | GET | `/api/runs/:id/log` | Stream the log file for a run |
 | GET | `/api/stats` | Dashboard statistics |

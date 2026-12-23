@@ -1,4 +1,5 @@
 import importlib
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -201,6 +202,30 @@ def test_schedule_job_ignores_too_short_cron(scheduler_module):
     scheduler_module.schedule_job(job_id, "* * * *")  # only 4 fields — invalid
 
     assert scheduler_module.scheduler.get_job(f"rsync_job_{job_id}") is None
+
+
+@pytest.mark.parametrize("field, expected", [
+    ("0", "Sun"), ("7", "Sun"), ("1", "Mon"), ("6", "Sat"), ("mon", "Mon"),
+    ("1-5", "Mon Tue Wed Thu Fri"), ("5-7", "Sun Fri Sat"), ("fri-sun", "Sun Fri Sat"),
+    ("0,6", "Sun Sat"), ("*/2", "Sun Tue Thu Sat"), ("1-5/2", "Mon Wed Fri"),
+    ("*", "Sun Mon Tue Wed Thu Fri Sat"),
+])
+def test_cron_weekdays_follow_standard_cron(app_ctx, field, expected):
+    validation = importlib.import_module("backend.validation")
+    trigger = validation.build_cron_trigger(f"0 2 * * {field}")
+    now = datetime(2026, 12, 20, tzinfo=UTC)  # a Sunday
+    fired, end = [], now + timedelta(days=7)
+    while (run := trigger.get_next_fire_time(None, now)) < end:
+        fired.append(run.strftime("%a"))
+        now = run + timedelta(minutes=1)
+    assert " ".join(fired) == expected
+
+
+@pytest.mark.parametrize("field", ["8", "5-1", "*/0", "x", "1-", ""])
+def test_invalid_weekdays_are_rejected(app_ctx, field):
+    validation = importlib.import_module("backend.validation")
+    with pytest.raises(ValueError):
+        validation.build_cron_trigger(f"0 2 * * {field}")
 
 
 # ---------------------------------------------------------------------------

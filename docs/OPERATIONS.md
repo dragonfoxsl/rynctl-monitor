@@ -39,6 +39,24 @@ Host sync paths must be mounted explicitly and their permissions must allow UID
 `10001` to read source paths and write destination paths. SSH keys should be
 mounted under `/home/rynctl/.ssh`.
 
+## Job Permissions
+
+Treat the `rsync` role as trusted. Its jobs run as the same user as the app, so
+they can read and write any mounted path that user can. Jobs are refused when a
+path is, or contains, the app's data directory. That check cannot see symlinks
+nested inside a source directory, so avoid `--copy-links` and `--keep-dirlinks`
+on directories that untrusted people can write to.
+
+## Upgrading From v0.0.2
+
+- Everyone has to sign in again, because session tokens are now stored hashed.
+- Numeric cron weekdays now follow standard cron: `0` and `7` are Sunday, `1` is
+  Monday. Earlier versions ran them a day late, so undo any schedule you shifted
+  to compensate.
+- v0.0.2 created an `admin` user with the password `admin`. An upgrade keeps that
+  password, so change it.
+- Jobs whose source is `/` are refused, because `/` contains the data directory.
+
 ## Backup And Restore Drill
 
 Export a database snapshot:

@@ -18,5 +18,8 @@
     "@preact/preset-vite": "^2.10.6",
     "vite": "^8.4.0",
     "vite-plugin-compression": "^0.5.1"
+  },
+  "overrides": {
+    "node-html-parser": "^9.0.23"
   }
 }
