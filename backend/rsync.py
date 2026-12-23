@@ -11,6 +11,7 @@ import shlex
 import signal
 import subprocess
 import threading
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
@@ -21,7 +22,7 @@ from backend.database import LOGS_DIR, get_db
 from backend.metrics import metrics
 from backend.notifications import send_webhook
 from backend.ssh import ssh_options, uses_ssh
-from backend.time_utils import utc_now
+from backend.time_utils import format_db_timestamp, utc_now
 from backend.validation import validate_job_payload
 
 logger = logging.getLogger(__name__)
@@ -29,7 +30,13 @@ logger = logging.getLogger(__name__)
 RUN_TIMEOUT_EXIT_CODE = -2
 STALE_RUN_EXIT_CODE = -3
 STOPPED_RUN_EXIT_CODE = -4
+MISSED_RUN_EXIT_CODE = -5
 STOP_GRACE_SECS = 10
+# rsync prints its totals and final errors last, so the end of the output is enough.
+OUTPUT_TAIL_BYTES = 64 * 1024
+_ERROR_LINE = re.compile(
+    r"^(rsync error: |rsync: |rsync warning: |ssh: |@ERROR|Host key verification failed|kex_exchange|Connection |.*Permission denied)"
+)
 _run_lock = threading.Lock()
 
 # Running rsync processes by job id, and the jobs a user has asked to stop.
@@ -154,6 +161,76 @@ def parse_rsync_stats(output: str) -> dict:
     return stats
 
 
+def read_tail(path: Path, limit: int, start: int = 0) -> str:
+    """Return up to the last `limit` bytes of a file, ignoring anything before `start`."""
+    with open(path, "rb") as f:
+        size = f.seek(0, os.SEEK_END)
+        f.seek(max(start, size - limit))
+        return f.read().decode("utf-8", errors="replace")
+
+
+def failure_reason(output: str) -> str:
+    """Pick the error lines out of rsync's output, which otherwise ends in statistics."""
+    lines = list(dict.fromkeys(line.strip() for line in output.splitlines() if _ERROR_LINE.match(line.strip())))
+    if not lines:
+        return output[-500:].strip()
+    # Keep the first errors and rsync's own summary, which comes last.
+    if len(lines) > 4:
+        lines = [*lines[:3], f"({len(lines) - 4} more)", lines[-1]]
+    return "\n".join(line[:300] for line in lines)
+
+
+def _finish_run(run_id: int, status: str, exit_code: int, error: str | None, stats: dict | None = None) -> dict:
+    """Record how a run ended and return its row."""
+    stats = stats or {"bytes_transferred": 0, "files_transferred": 0, "total_size": 0}
+    conn = get_db()
+    try:
+        conn.execute(
+            """UPDATE job_runs
+               SET status = ?, finished_at = datetime('now'), exit_code = ?, error_message = ?,
+                   bytes_transferred = ?, files_transferred = ?, total_size = ?
+               WHERE id = ?""",
+            (status, exit_code, error, stats["bytes_transferred"], stats["files_transferred"],
+             stats["total_size"], run_id),
+        )
+        conn.commit()
+        return dict(conn.execute("SELECT * FROM job_runs WHERE id = ?", (run_id,)).fetchone())
+    finally:
+        conn.close()
+
+
+def _notify_in_background(failures: list[tuple[dict, dict]]) -> None:
+    """Send failure webhooks without holding up the caller, which may be app startup."""
+    def _send():
+        for job, run in failures:
+            send_webhook(job, run, "failure")
+
+    if failures:
+        threading.Thread(target=_send, name="rynctl-webhooks", daemon=True).start()
+
+
+def record_missed_run(job_id: int, due: datetime) -> None:
+    """Record a scheduled run that never happened as a failed run, and send the failure webhook."""
+    conn = get_db()
+    try:
+        job = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if not job:
+            return
+        cur = conn.execute(
+            """INSERT INTO job_runs (job_id, status, started_at, finished_at, exit_code, error_message)
+               VALUES (?, 'failed', ?, ?, ?, ?)""",
+            (job_id, *[format_db_timestamp(due)] * 2, MISSED_RUN_EXIT_CODE,
+             f"Missed: the app was down or paused at the scheduled time, {due:%Y-%m-%d %H:%M %Z}"),
+        )
+        conn.commit()
+        run = conn.execute("SELECT * FROM job_runs WHERE id = ?", (cur.lastrowid,)).fetchone()
+    finally:
+        conn.close()
+    logger.warning("Job %d missed its scheduled run at %s", job_id, due)
+    metrics.inc("rynctl_job_runs_missed")
+    _notify_in_background([(dict(job), dict(run))])
+
+
 def job_has_running_run(job_id: int) -> bool:
     conn = get_db()
     try:
@@ -176,7 +253,8 @@ def recover_running_jobs() -> int:
                FROM job_runs r JOIN jobs j ON j.id = r.job_id
                WHERE r.status = 'running' AND r.attempt <= j.retry_max"""
         )
-        cur = conn.execute(
+        interrupted = [r["id"] for r in conn.execute("SELECT id FROM job_runs WHERE status = 'running'")]
+        conn.execute(
             """UPDATE job_runs
                SET status = 'failed',
                    finished_at = datetime('now'),
@@ -186,10 +264,15 @@ def recover_running_jobs() -> int:
             (STALE_RUN_EXIT_CODE, "Marked failed after application restart"),
         )
         conn.commit()
-        recovered = cur.rowcount or 0
-        if recovered:
-            logger.warning("Recovered %d interrupted running job(s) after startup", recovered)
-        return recovered
+        failures = []
+        for run_id in interrupted:
+            run = dict(conn.execute("SELECT * FROM job_runs WHERE id = ?", (run_id,)).fetchone())
+            job = dict(conn.execute("SELECT * FROM jobs WHERE id = ?", (run["job_id"],)).fetchone())
+            failures.append((job, run))
+        if failures:
+            logger.warning("Recovered %d interrupted running job(s) after startup", len(failures))
+        _notify_in_background(failures)
+        return len(failures)
     finally:
         conn.close()
 
@@ -224,7 +307,7 @@ def _reserve_job_run(job_id: int, attempt: int, log_path: Path):
 
 def run_rsync_job(job_id: int, attempt: int = 1):
     """Execute an rsync job with optional retries, logging, and webhook notifications."""
-    timestamp = utc_now().strftime("%Y%m%d_%H%M%S")
+    timestamp = utc_now().strftime("%Y%m%d_%H%M%S_%f")
     log_path = LOGS_DIR / f"job_{job_id}_{timestamp}.log"
     with _run_lock:
         job, run_id, state = _reserve_job_run(job_id, attempt, log_path)
@@ -254,13 +337,15 @@ def run_rsync_job(job_id: int, attempt: int = 1):
                 log_f.write(f"Max runtime: {max_runtime}s\n")
             log_f.write("-" * 60 + "\n")
             log_f.flush()
+            output_start = log_f.tell()
 
+            # rsync writes straight to the log, so it can be followed while the job runs
+            # and a long file list is never held in memory.
             proc = subprocess.Popen(
                 cmd,
-                stdout=subprocess.PIPE,
+                stdin=subprocess.DEVNULL,
+                stdout=log_f,
                 stderr=subprocess.STDOUT,
-                text=True,
-                errors="replace",
                 start_new_session=True,
             )
             with _active_lock:
@@ -269,24 +354,24 @@ def run_rsync_job(job_id: int, attempt: int = 1):
                     _terminate(job_id, proc)
             timed_out = False
             try:
-                full_output, _ = proc.communicate(timeout=max_runtime if max_runtime > 0 else None)
+                proc.wait(timeout=max_runtime if max_runtime > 0 else None)
             except subprocess.TimeoutExpired:
                 timed_out = True
                 _signal_group(proc, signal.SIGKILL)
-                full_output, _ = proc.communicate()
+                proc.wait()
             finally:
                 with _active_lock:
                     _active.pop(job_id, None)
             stopped = proc.returncode != 0 and stop_requested(job_id)
 
-            log_f.write(full_output or "")
+            output = read_tail(log_path, OUTPUT_TAIL_BYTES, output_start)
             if stopped:
                 log_f.write("\nStopped by user\n")
             elif timed_out:
                 log_f.write(f"\nTimed out after {max_runtime} second(s)\n")
             log_f.flush()
 
-        rsync_stats = parse_rsync_stats(full_output or "")
+        rsync_stats = parse_rsync_stats(output)
 
         if stopped:
             status = "failed"
@@ -299,24 +384,9 @@ def run_rsync_job(job_id: int, attempt: int = 1):
         else:
             exit_code = proc.returncode
             status = "success" if exit_code == 0 else "failed"
-            error_msg = None
-            if exit_code != 0:
-                error_msg = full_output[-500:] if len(full_output) > 500 else full_output
+            error_msg = failure_reason(output) if exit_code != 0 else None
 
-        conn = get_db()
-        try:
-            conn.execute(
-                """UPDATE job_runs
-                   SET status = ?, finished_at = datetime('now'), exit_code = ?,
-                       bytes_transferred = ?, files_transferred = ?, total_size = ?,
-                       error_message = ?
-                   WHERE id = ?""",
-                (status, exit_code, rsync_stats["bytes_transferred"],
-                 rsync_stats["files_transferred"], rsync_stats["total_size"], error_msg, run_id),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        run = _finish_run(run_id, status, exit_code, error_msg, rsync_stats)
 
         # Update metrics
         metrics.inc("rynctl_job_runs_completed", labels={"status": status})
@@ -328,22 +398,17 @@ def run_rsync_job(job_id: int, attempt: int = 1):
             rsync_stats["files_transferred"], rsync_stats["bytes_transferred"],
         )
 
-        # Build run data for webhook
-        run_data = {"id": run_id, "status": status, "exit_code": exit_code,
-                    "error_message": error_msg, "bytes_transferred": rsync_stats["bytes_transferred"],
-                    "files_transferred": rsync_stats["files_transferred"]}
-
         if stopped:
             return None
         if status == "failed":
-            send_webhook(job, run_data, "failure")
+            send_webhook(job, run, "failure")
             # Auto-retry if configured and attempts remain — hand the retry back
             # to the job runner instead of sleeping on the worker thread.
             if attempt <= retry_max:
                 logger.info("Scheduling retry %d/%d of job '%s' in %ds", attempt, retry_max, job.get("name"), retry_delay)
                 return RetryScheduled(attempt + 1, retry_delay)
         else:
-            send_webhook(job, run_data, "success")
+            send_webhook(job, run, "success")
 
     except Exception as exc:
         logger.exception("Unexpected job execution failure for job %d", job_id)
@@ -351,18 +416,8 @@ def run_rsync_job(job_id: int, attempt: int = 1):
         rejected = isinstance(exc, HTTPException)
         error_msg = f"Job settings rejected: {exc.detail}" if rejected else "Unexpected job execution error"
 
-        conn = get_db()
-        try:
-            conn.execute(
-                """UPDATE job_runs
-                   SET status = 'failed', finished_at = datetime('now'),
-                       exit_code = -1, error_message = ?
-                   WHERE id = ?""",
-                (error_msg, run_id),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        run = _finish_run(run_id, "failed", -1, error_msg)
+        send_webhook(job, run, "failure")
 
         if not rejected and attempt <= retry_max:
             logger.info("Scheduling retry of job %d after exception in %ds", job_id, retry_delay)

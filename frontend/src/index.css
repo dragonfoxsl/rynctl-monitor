@@ -16,12 +16,12 @@
   --text-primary: #0F172A;
   --text-secondary: #475569;
   --text-tertiary: #64748B;
-  --text-muted: #64748B; /* AA 4.5:1 on white for small label text */
+  --text-muted: #566378; /* AA 4.5:1 on every light surface for small label text */
   --text-inverse: #FFFFFF;
 
   --accent: #2563EB;
   --accent-hover: #2563EB;
-  --accent-text: #2563EB; /* darker accent for text — meets AA on light surfaces */
+  --accent-text: #1D4ED8; /* darker accent for text — meets AA on every light surface */
   --accent-light: rgba(59, 130, 246, 0.08);
   --accent-border: rgba(59, 130, 246, 0.3);
 
@@ -33,7 +33,7 @@
   --error: #EF4444;
   --error-light: #FEF2F2;
   --error-border: #FECACA;
-  --error-text: #DC2626;
+  --error-text: #B91C1C;
 
   --warning: #F59E0B;
   --warning-light: #FFFBEB;
@@ -45,6 +45,13 @@
   --purple-border: #DDD6FE;
   --purple-text: #7C3AED;
 
+  /* White text sits on these in both themes, so they stay dark enough for AA */
+  --danger-fill: #DC2626;
+  --success-fill: #15803D;
+  --toggle-off: #7C8BA1;
+  --chart-success: #15803D;
+  --chart-failed: #DC2626;
+
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
   --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.07), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
   --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.08), 0 4px 6px -4px rgba(0, 0, 0, 0.04);
@@ -55,8 +62,8 @@
   --radius-xl: 16px;
   --radius-full: 9999px;
 
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', monospace;
+  --font-sans: 'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'SF Mono', 'Fira Code', monospace;
 
   --sidebar-width: 240px;
 
@@ -124,7 +131,6 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
-table { font-size: 13px; }
 input:focus, select:focus, textarea:focus {
   border-color: var(--accent) !important;
   outline: none;
@@ -174,7 +180,7 @@ a:focus:not(:focus-visible),
   position: relative;
   width: 44px;
   height: 24px;
-  background: var(--border-secondary);
+  background: var(--toggle-off);
   border-radius: var(--radius-full);
   cursor: pointer;
   transition: background 0.2s;
@@ -219,6 +225,173 @@ a:focus:not(:focus-visible),
 @keyframes shimmer {
   0% { background-position: 100% 0; }
   100% { background-position: 0 0; }
+}
+
+::placeholder { color: var(--text-muted); opacity: 1; }
+button:disabled, fieldset:disabled button { cursor: not-allowed; }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ── App shell ── */
+.app-main {
+  margin-left: var(--sidebar-width);
+  padding: 28px 36px;
+  min-height: 100vh;
+}
+.sidebar {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 100;
+  width: var(--sidebar-width);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border-primary);
+  box-shadow: var(--shadow-sm);
+}
+.topbar, .sidebar-backdrop { display: none; }
+
+/* ── Page layout ── */
+.page-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+.page-actions, .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 28px; }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 20px; }
+.form-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.fields-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.fields-ssh { display: grid; grid-template-columns: 3fr 1fr 3fr; gap: 12px; margin-bottom: 16px; }
+.job-counts { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+.search { position: relative; width: 260px; }
+
+/* Stays in view while a long form scrolls */
+.form-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+  padding: 14px 0;
+  background: var(--bg-primary);
+  border-top: 1px solid var(--border-primary);
+}
+/* Reaches the edges of a dialog, which pads its content */
+.form-actions.in-dialog { bottom: -24px; margin: 20px -24px -24px; padding: 14px 24px; }
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 20px;
+  background: none;
+  border: none;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.list-row:hover { background: var(--bg-hover); }
+
+/* ── Data tables ── */
+.table-card {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+.data-table { width: 100%; border-collapse: collapse; font-family: var(--font-sans); font-size: 13px; color: var(--text-secondary); }
+.data-table th {
+  padding: 12px 16px;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.data-table td { padding: 14px 16px; }
+.data-table .cell-title, .data-table .cell-wide { overflow-wrap: anywhere; }
+.data-table tr { border-bottom: 1px solid var(--border-primary); }
+.data-table tbody tr:last-child { border-bottom: none; }
+.data-table tbody tr:hover { background: var(--bg-hover); }
+.data-table .cell-title { font-size: 14px; font-weight: 500; color: var(--text-primary); }
+.data-table .cell-empty { padding: 32px; text-align: center; font-size: 14px; color: var(--text-muted); }
+.data-table .nowrap { white-space: nowrap; }
+.cell-actions { display: flex; gap: 4px; }
+
+@media (max-width: 1150px) {
+  .split { grid-template-columns: minmax(0, 1fr); }
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 1024px) {
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 90;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 16px;
+    background: var(--bg-sidebar);
+    border-bottom: 1px solid var(--border-primary);
+  }
+  .app-main { margin-left: 0; padding: 20px 16px 32px; min-height: calc(100vh - 61px); }
+  .sidebar {
+    width: min(280px, 85vw);
+    visibility: hidden;
+    transform: translateX(-100%);
+    transition: transform 0.2s ease, visibility 0.2s;
+  }
+  .sidebar.open { visibility: visible; transform: none; box-shadow: var(--shadow-lg); }
+  .sidebar-backdrop { display: block; position: fixed; inset: 0; z-index: 95; background: rgba(0, 0, 0, 0.5); }
+
+  /* Each table row becomes a card, so no column is cut off. */
+  .data-table, .data-table tbody, .data-table tr { display: block; }
+  .data-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .data-table tr { padding: 12px 16px; }
+  .data-table td { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; text-align: right; }
+  .data-table td::before {
+    content: attr(data-label);
+    flex: none;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    text-align: left;
+    color: var(--text-muted);
+  }
+  .data-table td.cell-title, .data-table td.cell-wide, .data-table td.cell-empty { display: block; text-align: left; }
+  .data-table td.cell-title::before, .data-table td.cell-empty::before { content: none; }
+  .data-table td.cell-wide::before { display: block; margin-bottom: 2px; }
+  .cell-actions { flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+  /* Fingers need bigger targets, and 16px stops iOS zooming in on focus. */
+  .cell-actions button, .icon-button { min-width: 44px; min-height: 44px; }
+  input, select, textarea { font-size: 16px !important; }
+}
+
+@media (max-width: 640px) {
+  .form-grid, .fields-3, .fields-ssh { grid-template-columns: minmax(0, 1fr); }
+  .stat-grid { gap: 12px; margin-bottom: 20px; }
+  .job-counts { display: grid; grid-template-columns: 1fr 1fr; }
+  .search { width: 100%; flex: 1 1 100%; }
+  .toolbar { width: 100%; }
 }
 
 /* ── Respect reduced-motion preference ── */

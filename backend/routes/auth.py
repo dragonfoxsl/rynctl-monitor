@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from backend.config import LOCKOUT_MINUTES, MAX_LOGIN_ATTEMPTS, SECURE_COOKIES, SESSION_COOKIE_MAX_AGE
 from backend.database import get_db, log_audit
 from backend.models import LoginRequest
+from backend.scheduler import scheduler
 from backend.security import (
     create_session,
     get_csrf_token_for_session,
@@ -111,7 +112,8 @@ async def logout(request: Request):
 @router.get("/me")
 async def me(request: Request):
     user = require_auth(request)
-    return {"id": user["id"], "username": user["username"], "role": user["role"]}
+    return {"id": user["id"], "username": user["username"], "role": user["role"],
+            "timezone": str(scheduler.timezone)}
 
 
 @router.get("/csrf")

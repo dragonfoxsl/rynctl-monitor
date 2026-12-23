@@ -2,6 +2,8 @@
 Dashboard statistics route — aggregate counts, transfer totals, and 7-day breakdown.
 """
 
+from datetime import date, timedelta
+
 from fastapi import APIRouter, Request
 
 from backend.database import get_db
@@ -34,16 +36,21 @@ async def stats(request: Request):
 
         # 7-day daily breakdown
         daily = conn.execute("""
-            SELECT date(started_at) AS day,
+            SELECT date(started_at, 'localtime') AS day,
                    COUNT(*) AS runs,
                    SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS successful,
                    SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
                    COALESCE(SUM(bytes_transferred), 0) AS data_transferred
             FROM job_runs
-            WHERE started_at >= datetime('now', '-7 days')
-            GROUP BY date(started_at)
+            WHERE started_at >= datetime('now', 'localtime', 'start of day', '-6 days', 'utc')
+            GROUP BY day
             ORDER BY day
         """).fetchall()
+        # Include days without runs, so a gap in backups is visible.
+        by_day = {r["day"]: dict(r) for r in daily}
+        today = date.fromisoformat(conn.execute("SELECT date('now', 'localtime')").fetchone()[0])
+        week = [(today - timedelta(days=n)).isoformat() for n in range(6, -1, -1)]
+        empty = {"runs": 0, "successful": 0, "failed": 0, "data_transferred": 0}
 
         return {
             "total_jobs": total_jobs,
@@ -54,7 +61,7 @@ async def stats(request: Request):
             "running": run_stats["running"] or 0,
             "data_transferred": run_stats["data_transferred"],
             "files_synced": run_stats["files_synced"],
-            "daily": [dict(r) for r in daily],
+            "daily": [by_day.get(day, {"day": day, **empty}) for day in week],
         }
     finally:
         conn.close()

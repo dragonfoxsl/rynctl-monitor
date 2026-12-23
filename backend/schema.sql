@@ -66,6 +66,12 @@ CREATE TABLE IF NOT EXISTS pending_retries (
     due_at  TEXT NOT NULL
 );
 
+-- Small facts the app keeps between restarts, such as when it was last running.
+CREATE TABLE IF NOT EXISTS app_state (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS audit_log (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id     INTEGER,

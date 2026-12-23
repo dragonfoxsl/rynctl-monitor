@@ -10,7 +10,7 @@ export function StatusBadge({ status }) {
   const st = styles[s] || { background: 'var(--bg-tertiary)', color: 'var(--text-muted)', border: 'var(--border-primary)' };
   return (
     <span style={{
-      display: 'inline-block', padding: '2px 10px', borderRadius: 'var(--radius-full)',
+      display: 'inline-block', whiteSpace: 'nowrap', padding: '2px 10px', borderRadius: 'var(--radius-full)',
       fontSize: 12, fontFamily: 'var(--font-sans)', fontWeight: 500,
       background: st.background, color: st.color, border: `1px solid ${st.border}`,
     }}>{status || 'unknown'}</span>
@@ -26,7 +26,7 @@ export function StatusDot({ status }) {
   const s = (status || '').toLowerCase();
   const c = dotColors[s] || 'var(--text-muted)';
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: 'var(--font-sans)', fontSize: 13, color: 'var(--text-secondary)' }}>
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap', fontFamily: 'var(--font-sans)', fontSize: 13, color: 'var(--text-secondary)' }}>
       <span style={{ width: 8, height: 8, borderRadius: '50%', background: c, display: 'inline-block' }} />
       {status || 'unknown'}
     </span>

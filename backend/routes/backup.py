@@ -14,6 +14,8 @@ from backend.database import (
     DATA_DIR,
     DB_PATH,
     get_db,
+    log_audit,
+    private_file,
     maintenance_boundary,
     prepare_database,
     validate_database_schema,
@@ -29,9 +31,9 @@ MAX_BACKUP_UPLOAD_BYTES = 100 * 1024 * 1024
 
 @router.get("/download")
 @router.get("")
-async def download_backup(request: Request):
+def download_backup(request: Request):
     """Download a consistent current SQLite snapshot (admin only)."""
-    require_role(request, "admin")
+    user = require_role(request, "admin")
     if not DB_PATH.exists():
         raise HTTPException(status_code=404, detail="Database file not found")
 
@@ -45,6 +47,7 @@ async def download_backup(request: Request):
             source.backup(target)
     finally:
         source.close()
+    log_audit(user, "backup_download")
 
     return FileResponse(
         str(backup_path),
@@ -55,13 +58,13 @@ async def download_backup(request: Request):
 
 
 @router.post("/restore")
-async def restore_backup(request: Request, file: UploadFile = File(...)):
+def restore_backup(request: Request, file: UploadFile = File(...)):
     """Integrity-check and atomically restore a database under maintenance exclusion."""
-    require_role(request, "admin")
+    user = require_role(request, "admin")
     if not file.filename or not file.filename.endswith(".db"):
         raise HTTPException(status_code=400, detail="File must be a .db SQLite database")
 
-    content = await file.read(MAX_BACKUP_UPLOAD_BYTES + 1)
+    content = file.file.read(MAX_BACKUP_UPLOAD_BYTES + 1)
     if len(content) > MAX_BACKUP_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="Database backup file is too large")
     if len(content) < 100:
@@ -95,8 +98,15 @@ async def restore_backup(request: Request, file: UploadFile = File(...)):
                     )
                 prepare_database(conn)
                 validate_database_schema(conn)
+                # A run in progress when the backup was made would block its job forever.
+                conn.execute(
+                    """UPDATE job_runs SET status = 'failed', finished_at = datetime('now'),
+                       error_message = 'In progress when the backup was made' WHERE status = 'running'"""
+                )
                 # Retries that were waiting when the backup was made are out of date.
                 conn.execute("DELETE FROM pending_retries")
+                # So is the time it was last running, which would report old runs as missed.
+                conn.execute("DELETE FROM app_state")
                 conn.commit()
         except (sqlite3.DatabaseError, ValueError) as exc:
             raise HTTPException(status_code=400, detail="SQLite integrity check failed") from exc
@@ -107,6 +117,7 @@ async def restore_backup(request: Request, file: UploadFile = File(...)):
             with maintenance_boundary():
                 if DB_PATH.exists():
                     safety = DATA_DIR / f"rynctl_pre_restore_{utc_now().strftime('%Y%m%d_%H%M%S_%f')}.db"
+                    private_file(safety)
                     with (
                         closing(sqlite3.connect(str(DB_PATH))) as source,
                         closing(sqlite3.connect(str(safety))) as target,
@@ -120,4 +131,6 @@ async def restore_backup(request: Request, file: UploadFile = File(...)):
     finally:
         upload_path.unlink(missing_ok=True)
 
+    # Written to the restored database, since the old one has been replaced.
+    log_audit(user, "backup_restore", details=f"Restored '{file.filename}'")
     return {"ok": True, "message": "Database restored atomically; new connections use it immediately."}

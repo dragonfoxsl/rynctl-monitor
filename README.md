@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://github.com/dragonfoxsl/rynctl-monitor/actions/workflows/docker-publish.yml"><img src="https://github.com/dragonfoxsl/rynctl-monitor/actions/workflows/docker-publish.yml/badge.svg" alt="Build"/></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache 2.0"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-blue.svg" alt="License: PolyForm Noncommercial 1.0.0"/></a>
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB.svg?logo=python&logoColor=white" alt="Python 3.10+"/>
   <img src="https://img.shields.io/badge/FastAPI-009688.svg?logo=fastapi&logoColor=white" alt="FastAPI"/>
   <img src="https://img.shields.io/badge/Docker-ready-2496ED.svg?logo=docker&logoColor=white" alt="Docker"/>
@@ -27,15 +27,17 @@ A self-hosted web UI for managing, scheduling, and monitoring rsync jobs on Linu
 
 - **Job management** — create, edit, delete, and run rsync jobs from the browser
 - **Live command preview** — toggle rsync flags and see the full command update in real time
-- **Cron scheduling** — schedule jobs with standard cron expressions; plain-English description shown inline
+- **Cron scheduling** — schedule jobs with standard cron expressions; plain-English description and next run shown inline
+- **Missed runs** — a schedule missed during a short restart runs at startup; a longer gap is recorded as a failed run
 - **SSH connection testing** — test SSH connectivity to remote hosts directly from the job form
 - **File browser** — browse local or remote (via SSH) directories to select source/destination paths
-- **Run history & logs** — view every run's status, exit code, bytes transferred, and full log output
+- **Run history & logs** — filter every run by job or status, see why it failed, and follow its log live
 - **Crontab import** — scan the system crontab for existing rsync entries and import them as jobs
 - **Retry on failure** — configure automatic retries with configurable delay per job
 - **Stop button** — stop a running job, or cancel one that is queued or waiting to retry
 - **Webhook notifications** — POST to a URL on job failure, success, or both
-- **Prometheus metrics** — expose `/api/metrics` for scraping job run counts and durations
+- **Prometheus metrics** — scrape job run counts and durations from `/api/metrics` with a token
+- **Works on phones** — every page, including the job form, fits small screens
 - **Role-based access** — three roles: `admin` (full control), `rsync` (run/create jobs), `readonly` (view only)
 - **Audit log** — every action (login, job create, run, delete) is logged with user and timestamp
 - **Rate limiting** — configurable requests-per-minute limit to protect the API
@@ -209,14 +211,17 @@ uppercase, lowercase, and a number.
 | `RYNCTL_SESSION_DAYS` | `7` | Number of days before a session token expires |
 | `RYNCTL_MAX_LOGIN_ATTEMPTS` | `5` | Failed login attempts before temporary lockout |
 | `RYNCTL_LOCKOUT_MINUTES` | `15` | Lockout duration after exceeding max login attempts |
-| `RYNCTL_RATE_LIMIT_RPM` | `120` | Maximum API requests per minute per IP |
+| `RYNCTL_RATE_LIMIT_RPM` | `120` | Maximum API requests per minute, per signed-in session, or per IP before sign-in |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` in Docker | Reverse proxy addresses whose `X-Forwarded-For` header is trusted |
 | `RYNCTL_BROWSE_ROOTS` | *(empty)* | Optional comma-separated local directory roots allowed for `/api/browse`; when empty, local browsing is unrestricted |
 | `RYNCTL_JOB_TIMEOUT` | `0` | Default maximum runtime for new jobs in seconds (0 = no timeout) |
 | `RYNCTL_MAX_CONCURRENT_JOBS` | `2` | How many jobs may run at the same time; further jobs wait in a queue |
+| `RYNCTL_SCHEDULE_GRACE_MINUTES` | `60` | Run a schedule late if it was missed by up to this many minutes; older ones are recorded as missed |
 | `RYNCTL_RUN_RETENTION_DAYS` | `0` | Prune job runs and their log files older than N days (0 = keep forever) |
 | `RYNCTL_WEBHOOK_URL` | *(empty)* | URL to POST when a job finishes (leave empty to disable) |
-| `RYNCTL_WEBHOOK_EVENTS` | `failure` | Which events trigger the webhook: `failure`, `success`, or `all` |
+| `RYNCTL_WEBHOOK_EVENTS` | `failure` | Which events trigger the webhook: `failure`, `success`, or `all`. Missed and interrupted runs count as failures |
 | `RYNCTL_METRICS` | `true` | Enable Prometheus metrics endpoint at `/api/metrics` |
+| `RYNCTL_METRICS_TOKEN` | *(empty)* | Bearer token that lets Prometheus read the metrics; when empty, only signed-in users can |
 
 You can also place these in a `.env` file in the project root — it is loaded automatically on startup.
 
@@ -274,7 +279,7 @@ admin cannot delete their own account.
 
 SQLite with WAL journal mode. The schema lives in [`backend/schema.sql`](backend/schema.sql) and is applied automatically on startup. Migrations for new columns are handled in `database.py` so existing databases are upgraded in place.
 
-Tables: `users`, `sessions`, `jobs`, `job_runs`, `audit_log`.
+Tables: `users`, `sessions`, `jobs`, `job_runs`, `pending_retries`, `audit_log`, `app_state`.
 
 ---
 
@@ -293,8 +298,8 @@ All API routes are prefixed with `/api`.
 | DELETE | `/api/jobs/:id` | Delete a job |
 | POST | `/api/jobs/:id/run` | Trigger a job run |
 | POST | `/api/jobs/:id/stop` | Stop a running job, or cancel a queued run or pending retry |
-| GET | `/api/runs` | List recent runs (with optional `job_id` filter) |
-| GET | `/api/runs/:id/log` | Stream the log file for a run |
+| GET | `/api/runs` | Page through runs; filter with `job_id`, `status`, and `q` |
+| GET | `/api/runs/:id/log` | Last 50 KB of a run's log, and its status |
 | GET | `/api/stats` | Dashboard statistics |
 | GET | `/api/crontab` | List rsync entries from the system crontab |
 | POST | `/api/crontab/import` | Import a crontab entry as a job |
@@ -306,18 +311,18 @@ All API routes are prefixed with `/api`.
 | GET | `/api/backup` | Download the SQLite database |
 | GET | `/api/backup/download` | Download the SQLite database |
 | POST | `/api/backup/restore` | Upload and restore a database backup |
-| GET | `/api/metrics` | Prometheus-format metrics |
+| GET | `/api/metrics` | Prometheus-format metrics (session or metrics token) |
 | GET | `/metrics` | Prometheus-format metrics (legacy path) |
-| GET | `/api/health` | Health check |
+| GET | `/api/health` | Health check; 503 when degraded |
 
 ---
 
 ## Stack
 
 - **Backend**: Python 3.12, FastAPI, Uvicorn, APScheduler, SQLite
-- **Frontend**: Preact, Vite, JetBrains Mono
+- **Frontend**: Preact, Vite, Inter, JetBrains Mono
 - **Container**: Docker multi-stage build (Node 20 + Python 3.12-slim)
 
 ## License
 
-See [LICENSE](LICENSE).
+[PolyForm Noncommercial 1.0.0](LICENSE).

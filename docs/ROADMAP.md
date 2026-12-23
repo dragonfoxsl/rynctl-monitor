@@ -14,7 +14,7 @@
 | 1.2 | **Per-job webhook configuration** — Each job can optionally have its own webhook URL and event triggers (success, failure, all), overriding the global webhook | DB schema migration + JobModal UI + rsync.py notification logic | Pending |
 | 1.3 | **Dry-run mode** — `rsync --dry-run` button to preview what would be transferred before committing to a real sync | UI button on job card + backend endpoint returning parsed dry-run output | Pending |
 | 1.4 | **Keyboard shortcuts** — Global shortcuts for common actions: `n` = new job, `r` = refresh, `/` = search, `Esc` = close modals | Frontend event listener | Pending |
-| 1.5 | **Mobile responsive layout** — Responsive CSS so the app is usable on tablets and phones; collapsible sidebar, stacked tables on small screens | CSS media queries + layout refactor | Pending; current test plan treats sub-900px layout as a gap |
+| 1.5 | **Mobile responsive layout** — Responsive CSS so the app is usable on tablets and phones; collapsible sidebar, stacked tables on small screens | CSS media queries + layout refactor | Implemented: slide-in menu and stacked tables, covered by Playwright |
 
 ---
 

@@ -4,11 +4,14 @@ Crontab scanner — reads the system crontab for existing rsync entries.
 
 import logging
 import subprocess
+import re
 import shlex
+from pathlib import PurePosixPath
 
 from fastapi import APIRouter, HTTPException, Request
 
 from backend.database import get_db, log_audit
+from backend.models import CrontabImportRequest
 from backend.scheduler import schedule_job
 from backend.security import require_auth, require_role
 from backend.validation import validate_cron_expression, validate_job_payload
@@ -18,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 
 @router.get("/crontab")
-async def crontab(request: Request):
+def crontab(request: Request):
     """Scan the system crontab for lines containing 'rsync'."""
     require_auth(request)
     try:
@@ -41,21 +44,48 @@ async def crontab(request: Request):
         return {"entries": [], "error": "Unable to scan crontab"}
 
 
+def _split_command(entry: str) -> list[str]:
+    """Split a crontab line into words, leaving out trailing output redirection.
+
+    Cron runs lines through a shell and jobs do not, so anything else that needs a
+    shell is refused rather than turned into a job with the wrong paths.
+    """
+    if re.search(r"[$`]", entry):
+        raise HTTPException(status_code=400, detail="Entry uses shell variables. Create the job by hand instead")
+    lexer = shlex.shlex(entry, posix=True, punctuation_chars="<>|&;")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        words = list(lexer)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Entry could not be read: {exc}") from exc
+
+    is_operator = re.compile(r"[<>|&;]+").fullmatch
+    redirect = next((i for i, word in enumerate(words) if is_operator(word)), len(words))
+    tail = words[redirect:]
+    if redirect and tail and words[redirect - 1] in ("1", "2") and re.search(r"\s[12]>", entry):
+        redirect -= 1  # The file descriptor in "2>/dev/null"
+    if any(is_operator(word) and word not in (">", ">>", ">&", "&>", "&>>") for word in tail):
+        raise HTTPException(
+            status_code=400, detail="Entry runs more than one command. Create the job by hand instead"
+        )
+    return words[:redirect]
+
+
 @router.post("/crontab/import")
-async def import_crontab_entry(request: Request):
+def import_crontab_entry(payload: CrontabImportRequest, request: Request):
     """Import a single rsync crontab line as a job."""
     user = require_role(request, "admin", "rsync")
-    body = await request.json()
-    entry = (body.get("entry") or "").strip()
+    entry = payload.entry
     if not entry:
         raise HTTPException(status_code=400, detail="'entry' is required")
 
-    parts = shlex.split(entry)
-    if len(parts) < 7 or "rsync" not in parts:
+    parts = _split_command(entry)
+    rsync_idx = next((i for i, part in enumerate(parts) if PurePosixPath(part).name == "rsync"), None)
+    if len(parts) < 7 or rsync_idx is None:
         raise HTTPException(status_code=400, detail="Entry does not look like a cron rsync command")
 
     cron_expr = validate_cron_expression(" ".join(parts[:5]))
-    rsync_idx = parts.index("rsync")
     rsync_parts = parts[rsync_idx + 1:]
     if len(rsync_parts) < 2:
         raise HTTPException(status_code=400, detail="Could not determine source and destination from entry")
@@ -74,7 +104,7 @@ async def import_crontab_entry(request: Request):
         "source": source,
         "destination": destination,
         "flags": " ".join(flags) or "-avh",
-        "custom_flags": " ".join(custom_flags),
+        "custom_flags": shlex.join(custom_flags),
     }
     validate_job_payload(body)
 

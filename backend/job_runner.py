@@ -51,6 +51,11 @@ def start_runner():
         logger.info("Job runner started with %d worker(s)", len(_worker_threads))
 
 
+def workers_alive() -> bool:
+    """True while every worker thread is running."""
+    return bool(_worker_threads) and all(thread.is_alive() for thread in _worker_threads)
+
+
 def stop_runner():
     _stop_event.set()
     terminate_active_runs()

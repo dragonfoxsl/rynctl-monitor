@@ -1,4 +1,4 @@
-def test_metrics_routes_exist(client):
+def test_metrics_routes_exist(client, auth_headers):
     assert client.get("/metrics").status_code == 200
     assert client.get("/api/metrics").status_code == 200
 

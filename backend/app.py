@@ -7,7 +7,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -17,7 +17,7 @@ from backend.logging_config import setup_logging
 from backend.middleware import CSRFMiddleware, RateLimitMiddleware, RequestLoggingMiddleware, SecurityHeadersMiddleware
 from backend.routes import auth, backup, crontab, health, jobs, metrics_route, runs, stats, transfer, users
 from backend.rsync import recover_running_jobs
-from backend.scheduler import load_schedules, scheduler
+from backend.scheduler import catch_up_schedules, load_schedules, scheduler
 
 # Initialize structured logging before anything else
 setup_logging()
@@ -74,6 +74,7 @@ async def lifespan(app: FastAPI):
     load_retries()
     scheduler.start()
     load_schedules()
+    catch_up_schedules()
     yield
     scheduler.shutdown(wait=False)
     stop_runner()
@@ -83,13 +84,14 @@ async def lifespan(app: FastAPI):
 # Create app, add middleware, mount routes
 # ---------------------------------------------------------------------------
 
-app = FastAPI(title="rynctl-monitor", lifespan=lifespan)
+# The interactive API docs and schema are off: they need no sign-in and list every endpoint.
+app = FastAPI(title="rynctl-monitor", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
-# Middleware (order matters — outermost first)
-app.add_middleware(SecurityHeadersMiddleware)
-app.add_middleware(RequestLoggingMiddleware)
-app.add_middleware(RateLimitMiddleware)
+# Middleware: the last one added is the outermost
 app.add_middleware(CSRFMiddleware)
+app.add_middleware(RateLimitMiddleware)
+app.add_middleware(RequestLoggingMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 
 # Serve built assets from Vite (static/dist/assets/)
 if (DIST_DIR / "assets").exists():
@@ -117,6 +119,8 @@ app.include_router(metrics_route.router)
 
 @app.get("/{path:path}")
 async def spa_catchall(request: Request, path: str):
+    if path == "api" or path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="Not found")
     dist_index = DIST_DIR / "index.html"
     if dist_index.exists():
         return FileResponse(str(dist_index))

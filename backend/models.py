@@ -7,6 +7,15 @@ from typing import Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
+class CrontabImportRequest(BaseModel):
+    entry: str = ""
+
+    @field_validator("entry")
+    @classmethod
+    def _strip_strings(cls, value):
+        return value.strip()
+
+
 class LoginRequest(BaseModel):
     username: str = ""
     password: str = ""
@@ -32,10 +41,10 @@ class JobPayload(BaseModel):
     custom_flags: str = ""
     tags: str = ""
     schedule_cron: str = ""
-    schedule_enabled: int = 0
-    retry_max: int = 0
-    retry_delay: int = 30
-    max_runtime: int = 0
+    schedule_enabled: int = Field(default=0, ge=0, le=1)
+    retry_max: int = Field(default=0, ge=0)
+    retry_delay: int = Field(default=30, ge=0)
+    max_runtime: int = Field(default=0, ge=0)
 
     @field_validator(
         "name",

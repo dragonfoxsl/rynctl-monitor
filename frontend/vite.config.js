@@ -22,6 +22,7 @@ export default defineConfig({
     outDir: '../static/dist',
     emptyOutDir: true,
     sourcemap: false,
+    assetsInlineLimit: 0, // The content security policy blocks inlined fonts
     rollupOptions: {
       output: {
         manualChunks: undefined,

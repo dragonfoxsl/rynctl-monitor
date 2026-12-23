@@ -87,6 +87,10 @@ async def update_user(user_id: int, payload: UserUpdateRequest, request: Request
             conn.execute(
                 "UPDATE users SET password_hash = ? WHERE id = ?", (pw_hash, user_id)
             )
+            # Whoever knew the old password is signed out; the admin making the change is not.
+            conn.execute(
+                "DELETE FROM sessions WHERE user_id = ? AND token != ?", (user_id, user["token_hash"])
+            )
 
         if "role" in body:
             if body["role"] not in ("admin", "rsync", "readonly"):
@@ -138,6 +142,8 @@ async def delete_user(user_id: int, request: Request):
             if admins == 1:
                 raise HTTPException(status_code=409, detail="Cannot delete the final admin")
         deleted_username = existing["username"]
+        # Their jobs stay and keep running.
+        conn.execute("UPDATE jobs SET created_by = NULL WHERE created_by = ?", (user_id,))
         conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
         conn.commit()
     finally:

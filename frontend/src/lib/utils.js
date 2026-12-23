@@ -27,9 +27,41 @@ export function timeAgo(dateStr) {
   return parseUtc(dateStr).toLocaleDateString();
 }
 
-export function escapeHtml(s) {
-  if (!s) return '';
-  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export function timeUntil(dateStr) {
+  const diff = (parseUtc(dateStr).getTime() - Date.now()) / 1000;
+  if (diff < 60) return 'in under a minute';
+  if (diff < 3600) return `in ${Math.floor(diff / 60)}m`;
+  if (diff < 86400) return `in ${Math.floor(diff / 3600)}h ${Math.floor((diff % 3600) / 60)}m`;
+  return `in ${Math.floor(diff / 86400)}d`;
+}
+
+/** Full date and time, in the server's zone when given so it matches the schedule. */
+export function formatDateTime(dateStr, timeZone) {
+  if (!dateStr) return '';
+  const options = { dateStyle: 'medium', timeStyle: 'short' };
+  try {
+    return parseUtc(dateStr).toLocaleString('en-GB', { ...options, timeZone });
+  } catch {
+    return parseUtc(dateStr).toLocaleString('en-GB', options); // Zone name unknown to this browser
+  }
+}
+
+export function formatDuration(start, end) {
+  if (!start) return '—';
+  const total = Math.max(0, Math.round(((end ? parseUtc(end).getTime() : Date.now()) - parseUtc(start).getTime()) / 1000));
+  const [h, m, s] = [Math.floor(total / 3600), Math.floor((total % 3600) / 60), total % 60];
+  if (h) return `${h}h ${m}m`;
+  return m ? `${m}m ${s}s` : `${s}s`;
+}
+
+/** One line on why a run failed. Codes below zero are the app's own, and their message says it all. */
+export function failureSummary(run) {
+  const message = run.error_message || 'No details were recorded';
+  return run.exit_code > 0 ? `Exit ${run.exit_code}: ${message}` : message;
+}
+
+export function jobDestination(job) {
+  return job.remote_host ? `${job.remote_host}:${job.destination}` : job.destination;
 }
 
 // Convert a 5-field cron expression (minute hour dom month dow) to
@@ -116,21 +148,36 @@ export function describeCron(expr) {
 
 export function buildRsyncCommand(fd) {
   const parts = ['rsync'];
-  if (fd.flags) parts.push(fd.flags.trim());
+  parts.push(fd.flags?.trim() || '-avh'); // The server's default when no flags are set
   if (fd.customFlags) parts.push(fd.customFlags.trim());
   if (fd.exclude) {
     fd.exclude.split(',').map(e => e.trim()).filter(Boolean).forEach(e => parts.push(`--exclude='${e}'`));
   }
   if (fd.bwlimit) parts.push(`--bwlimit=${fd.bwlimit}`);
-  if (fd.remoteHost) {
+  if (fd.remoteHost || /^[^/:]+:(?!:)/.test(fd.source || '')) {
     const port = fd.sshPort || '22';
     const keyPart = fd.sshKey ? ` -i ${fd.sshKey}` : '';
     parts.push(`-e 'ssh -p ${port}${keyPart}'`);
     parts.push(fd.source || '/source/');
-    parts.push(`${fd.remoteHost}:${fd.dest || '/dest/'}`);
+    parts.push(`${fd.remoteHost ? `${fd.remoteHost}:` : ''}${fd.dest || '/dest/'}`);
   } else {
     parts.push(fd.source || '/source/');
     parts.push(fd.dest || '/dest/');
   }
   return parts.join(' ');
+}
+
+/** Copy text to the clipboard, including on plain HTTP where the clipboard API is missing. */
+export async function copyText(text) {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  const active = document.activeElement;
+  const field = document.createElement('textarea');
+  field.value = text;
+  field.style.position = 'fixed';
+  document.body.append(field);
+  field.select();
+  const copied = document.execCommand('copy');
+  field.remove();
+  active?.focus();
+  if (!copied) throw new Error('Copy failed');
 }

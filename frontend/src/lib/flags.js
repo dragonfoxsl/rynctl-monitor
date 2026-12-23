@@ -17,3 +17,25 @@ export const ALL_FLAGS = [
 ];
 
 export const DEFAULT_FLAGS = ['-a', '-v', '-h'];
+
+/**
+ * Split a flags string into one entry per flag, so `-avh` matches the form's
+ * -a, -v and -h. Values stay with their flag, and so do clusters holding a
+ * short flag that takes a value.
+ */
+export function splitFlags(text) {
+  const flags = [];
+  for (const token of text.trim().split(/\s+/).filter(Boolean)) {
+    if (!token.startsWith('-') && flags.length) flags[flags.length - 1] += ` ${token}`;
+    else if (/^-[A-Za-z]{2,}$/.test(token) && !/[eBTMf]/.test(token)) flags.push(...[...token.slice(1)].map(c => `-${c}`));
+    else flags.push(token);
+  }
+  return [...new Set(flags)];
+}
+
+/** What rsync will do with these flags: 'none' (a dry run), 'delete', or 'update'. */
+export function changesFiles(text) {
+  const flags = splitFlags(text);
+  if (flags.some(f => f === '-n' || f === '--dry-run')) return 'none';
+  return flags.some(f => /^--(del$|delete|remove-source-files)/.test(f)) ? 'delete' : 'update';
+}

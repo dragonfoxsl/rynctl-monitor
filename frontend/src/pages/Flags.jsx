@@ -1,16 +1,10 @@
 import { ALL_FLAGS } from '../lib/flags';
+import { PageHeader } from '../components/Button';
 
 export function Flags() {
   return (
     <>
-      <div style={{ marginBottom: 28 }}>
-        <h1 style={{ fontFamily: 'var(--font-sans)', fontWeight: 700, fontSize: 26, margin: '0 0 6px', color: 'var(--text-primary)' }}>
-          Flags Reference
-        </h1>
-        <p style={{ fontFamily: 'var(--font-sans)', fontSize: 14, color: 'var(--text-muted)', margin: 0 }}>
-          Detailed descriptions of all rsync flags available when configuring jobs.
-        </p>
-      </div>
+      <PageHeader title="Flags Reference" subtitle="Detailed descriptions of all rsync flags available when configuring jobs." />
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {ALL_FLAGS.map(f => (
@@ -32,7 +26,7 @@ export function Flags() {
               <code style={{
                 fontFamily: 'var(--font-mono)', fontSize: 12, color: '#4ADE80',
                 background: 'var(--bg-code)', padding: '6px 12px', borderRadius: 'var(--radius-sm)',
-                display: 'inline-block',
+                display: 'inline-block', overflowWrap: 'anywhere',
               }}>rsync {f.flag} /source/ /dest/</code>
             </div>
           </div>
@@ -88,11 +82,11 @@ export function Flags() {
             ['rsync -avhP', 'Resumable backup — shows progress, keeps partial files'],
             ['rsync -avhn --delete', 'Dry-run mirror — preview before committing'],
           ].map(([cmd, desc]) => (
-            <div key={cmd} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div key={cmd} style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px 12px' }}>
               <code style={{
                 fontFamily: 'var(--font-mono)', fontSize: 12, color: '#4ADE80',
                 background: 'var(--bg-code)', padding: '6px 12px', borderRadius: 'var(--radius-sm)',
-                minWidth: 200,
+                minWidth: 'min(200px, 100%)', overflowWrap: 'anywhere',
               }}>{cmd}</code>
               <span style={{ fontFamily: 'var(--font-sans)', fontSize: 13, color: 'var(--text-secondary)' }}>{desc}</span>
             </div>
@@ -128,11 +122,11 @@ function AdvancedCard({ flag, label, desc, examples }) {
       <p style={{ fontFamily: 'var(--font-sans)', fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.7, margin: '0 0 8px' }}>{desc}</p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 12 }}>
         {examples.map(([cmd, desc]) => (
-          <div key={cmd} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div key={cmd} style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px 12px' }}>
             <code style={{
               fontFamily: 'var(--font-mono)', fontSize: 12, color: '#4ADE80',
               background: 'var(--bg-code)', padding: '6px 12px', borderRadius: 'var(--radius-sm)',
-              minWidth: 280,
+              minWidth: 'min(280px, 100%)', overflowWrap: 'anywhere',
             }}>{cmd}</code>
             <span style={{ fontFamily: 'var(--font-sans)', fontSize: 13, color: 'var(--text-secondary)' }}>{desc}</span>
           </div>

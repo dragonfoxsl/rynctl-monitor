@@ -1,6 +1,7 @@
 import { modal } from '../lib/store';
 import { api } from '../lib/api';
 import { showToast } from './Toast';
+import { Button } from './Button';
 import { Modal } from './Modal';
 
 export function UserModal({ user: editUser, onSaved }) {
@@ -44,16 +45,8 @@ export function UserModal({ user: editUser, onSaved }) {
 
   const footer = (
     <>
-      <button onClick={close} style={{
-        padding: '8px 18px', background: 'var(--bg-tertiary)', border: '1px solid var(--border-input)',
-        borderRadius: 'var(--radius-md)', color: 'var(--text-secondary)',
-        fontFamily: 'var(--font-sans)', fontSize: 13, cursor: 'pointer', fontWeight: 500,
-      }}>Cancel</button>
-      <button onClick={save} style={{
-        padding: '8px 18px', background: 'var(--accent)', border: 'none',
-        borderRadius: 'var(--radius-md)', color: '#fff',
-        fontFamily: 'var(--font-sans)', fontSize: 13, cursor: 'pointer', fontWeight: 600,
-      }}>{isEdit ? 'Save' : 'Create User'}</button>
+      <Button variant="secondary" onClick={close}>Cancel</Button>
+      <Button onClick={save}>{isEdit ? 'Save' : 'Create User'}</Button>
     </>
   );
 
@@ -61,11 +54,14 @@ export function UserModal({ user: editUser, onSaved }) {
     <Modal title={title} onClose={close} footer={footer}>
       <div style={{ marginBottom: 16 }}>
         <label style={labelStyle} for="uf-username">Username</label>
-        <input id="uf-username" type="text" value={editUser?.username || ''} style={inputStyle} />
+        <input id="uf-username" data-autofocus type="text" autocomplete="off" value={editUser?.username || ''} style={inputStyle} />
       </div>
       <div style={{ marginBottom: 16 }}>
         <label style={labelStyle} for="uf-password">Password{isEdit ? ' (leave blank to keep)' : ''}</label>
-        <input id="uf-password" type="password" style={inputStyle} />
+        <input id="uf-password" type="password" autocomplete="new-password" aria-describedby="uf-password-hint" style={inputStyle} />
+        <div id="uf-password-hint" style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4, fontFamily: 'var(--font-sans)' }}>
+          At least 8 characters with upper and lower case letters and a number.{isEdit && ' Changing it signs this user out everywhere.'}
+        </div>
       </div>
       <div>
         <label style={labelStyle} for="uf-role">Role</label>

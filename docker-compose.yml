@@ -36,6 +36,10 @@ services:
       RYNCTL_WEBHOOK_URL: "${RYNCTL_WEBHOOK_URL:-}"
       RYNCTL_WEBHOOK_EVENTS: "${RYNCTL_WEBHOOK_EVENTS:-failure}"
       RYNCTL_METRICS: "${RYNCTL_METRICS:-true}"
+      RYNCTL_METRICS_TOKEN: "${RYNCTL_METRICS_TOKEN:-}"
+      RYNCTL_SCHEDULE_GRACE_MINUTES: "${RYNCTL_SCHEDULE_GRACE_MINUTES:-60}"
+      # Reverse proxies whose X-Forwarded-For header is trusted; see docs/OPERATIONS.md
+      FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}"
     read_only: true
     tmpfs:
       - /tmp

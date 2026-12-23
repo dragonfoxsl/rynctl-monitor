@@ -2,6 +2,7 @@
 FastAPI middleware — API rate limiting and request logging.
 """
 
+import hashlib
 import logging
 import secrets
 import time
@@ -46,7 +47,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """
-    Simple sliding-window rate limiter per IP address.
+    Simple sliding-window rate limiter per signed-in session, or per IP address before sign-in.
+    Sessions count separately because everyone behind one reverse proxy shares an address.
     Only applies to /api/* routes. Returns 429 when exceeded.
     """
 
@@ -61,7 +63,13 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if not request.url.path.startswith("/api"):
             return await call_next(request)
 
-        client_ip = request.client.host if request.client else "unknown"
+        # Only cookies this server signed count, so made-up tokens cannot dodge the limit.
+        session = unsign_token(request.cookies.get("session_token"))
+        # Sign-in is always counted by address, or an old cookie would allow extra guesses.
+        if session and request.url.path != "/api/auth/login":
+            client = f"session:{hashlib.sha256(session.encode()).hexdigest()}"
+        else:
+            client = request.client.host if request.client else "unknown"
         now = time.time()
         cutoff = now - self.window
 
@@ -73,10 +81,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             else:
                 del self._hits[ip]
 
-        self._hits[client_ip].append(now)
+        self._hits[client].append(now)
 
-        if len(self._hits[client_ip]) > self.rpm:
-            logger.warning("Rate limit exceeded for %s", client_ip)
+        if len(self._hits[client]) > self.rpm:
+            logger.warning("Rate limit exceeded for %s", client[:20])
             return Response(
                 content='{"detail":"Rate limit exceeded. Try again later."}',
                 status_code=429,
