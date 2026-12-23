@@ -5,11 +5,14 @@ Routes and schedulers enqueue jobs here instead of spawning ad hoc threads.
 
 import logging
 import queue
+import sqlite3
 import threading
 import time
 from contextlib import contextmanager
+from datetime import timedelta
 
 from backend.config import MAX_CONCURRENT_JOBS
+from backend.database import get_db
 from backend.rsync import (
     RetryScheduled,
     clear_stop,
@@ -19,6 +22,7 @@ from backend.rsync import (
     stop_requested,
     terminate_active_runs,
 )
+from backend.time_utils import format_db_timestamp, parse_db_timestamp, utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +94,7 @@ def stop_job(job_id: int) -> str:
             timer.cancel()
         if timer or _remove_from_queue(job_id):
             _queued_job_ids.discard(job_id)
+            _forget_retry(job_id)
             return "cancelled"
         # A worker has dequeued the job but not marked it running yet.
         if job_id in _queued_job_ids:
@@ -127,8 +132,54 @@ def release_job_deletion(job_id: int) -> None:
         _queued_job_ids.discard(job_id)
 
 
+def _save_retry(job_id: int, attempt: int, delay: int) -> None:
+    due_at = format_db_timestamp(utc_now() + timedelta(seconds=max(delay, 0)))
+    conn = get_db()
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO pending_retries (job_id, attempt, due_at) VALUES (?, ?, ?)",
+            (job_id, attempt, due_at),
+        )
+        conn.commit()
+    except sqlite3.Error:
+        # The in-memory timer still runs; only surviving a restart is lost.
+        logger.exception("Could not save the pending retry of job %d", job_id)
+    finally:
+        conn.close()
+
+
+def _forget_retry(job_id: int) -> None:
+    conn = get_db()
+    try:
+        conn.execute("DELETE FROM pending_retries WHERE job_id = ?", (job_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def load_retries() -> None:
+    """Resume retries that were waiting when the app last stopped."""
+    conn = get_db()
+    try:
+        rows = conn.execute("SELECT job_id, attempt, due_at FROM pending_retries").fetchall()
+    finally:
+        conn.close()
+    for row in rows:
+        delay = (parse_db_timestamp(row["due_at"]) - utc_now()).total_seconds()
+        with _lock:
+            _queued_job_ids.add(row["job_id"])
+            _start_retry_timer(row["job_id"], row["attempt"], delay)
+    if rows:
+        logger.info("Resumed %d pending retry(ies)", len(rows))
+
+
 def _schedule_retry(job_id: int, attempt: int, delay: int):
-    """Queue a reserved retry after a delay without blocking the worker thread."""
+    """Save a reserved retry and queue it after a delay, without blocking the worker."""
+    _save_retry(job_id, attempt, delay)
+    _start_retry_timer(job_id, attempt, delay)
+
+
+def _start_retry_timer(job_id: int, attempt: int, delay: float):
     def _fire():
         with _lock:
             # Gone from the table means stop_job() cancelled it first.

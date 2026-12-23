@@ -13,11 +13,14 @@ services:
       # - /home/data:/home/data:ro
       # - /var/www:/var/www:ro
       # - /backups:/backups
-      # Mount SSH keys for remote rsync (uncomment and edit):
-      # - ~/.ssh/id_rsa:/home/rynctl/.ssh/id_rsa:ro
+      # Mount SSH keys for remote rsync (uncomment and edit). The app runs as UID
+      # 10001 and must be able to read the key; see docs/OPERATIONS.md:
+      # - ./ssh/id_rsa:/home/rynctl/.ssh/id_rsa:ro
       # - ~/.ssh/known_hosts:/home/rynctl/.ssh/known_hosts:ro
     environment:
       RYNCTL_PORT: "8080"
+      # Time zone for job schedules, for example Asia/Colombo
+      TZ: "${TZ:-UTC}"
       RYNCTL_SECRET: "${RYNCTL_SECRET:-}"
       RYNCTL_ADMIN_PASSWORD: "${RYNCTL_ADMIN_PASSWORD:-}"
       RYNCTL_LOG_LEVEL: "${RYNCTL_LOG_LEVEL:-INFO}"

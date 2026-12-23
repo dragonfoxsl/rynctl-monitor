@@ -20,6 +20,7 @@ from backend.config import JOB_TIMEOUT_SECS
 from backend.database import LOGS_DIR, get_db
 from backend.metrics import metrics
 from backend.notifications import send_webhook
+from backend.ssh import ssh_options, uses_ssh
 from backend.time_utils import utc_now
 from backend.validation import validate_job_payload
 
@@ -115,20 +116,20 @@ def build_rsync_command(job: dict) -> list[str]:
     # Always append --stats for metric parsing
     cmd.append("--stats")
 
-    # SSH transport options
-    ssh_parts = []
-    if job.get("ssh_port"):
-        ssh_parts.append(f"-p {job['ssh_port']}")
-    if job.get("ssh_key"):
-        ssh_parts.append(f"-i {job['ssh_key']}")
-    if ssh_parts:
-        cmd.extend(["-e", "ssh " + " ".join(ssh_parts)])
-
     source = job["source"]
     dest = job["destination"]
 
     if job.get("remote_host"):
         dest = f"{job['remote_host']}:{dest}"
+
+    # Left out for daemon transfers, where -e would make rsync tunnel over SSH.
+    if uses_ssh(source) or uses_ssh(dest):
+        ssh = ["ssh", *ssh_options()]
+        if job.get("ssh_port"):
+            ssh.extend(["-p", job["ssh_port"]])
+        if job.get("ssh_key"):
+            ssh.extend(["-i", job["ssh_key"]])
+        cmd.extend(["-e", shlex.join(ssh)])
 
     cmd.extend([source, dest])
     return cmd
@@ -166,9 +167,15 @@ def job_has_running_run(job_id: int) -> bool:
 
 
 def recover_running_jobs() -> int:
-    """Mark interrupted running jobs as failed on startup."""
+    """Mark interrupted running jobs as failed on startup, keeping any retries they have left."""
     conn = get_db()
     try:
+        conn.execute(
+            """INSERT OR IGNORE INTO pending_retries (job_id, attempt, due_at)
+               SELECT j.id, r.attempt + 1, datetime('now', '+' || MAX(j.retry_delay, 0) || ' seconds')
+               FROM job_runs r JOIN jobs j ON j.id = r.job_id
+               WHERE r.status = 'running' AND r.attempt <= j.retry_max"""
+        )
         cur = conn.execute(
             """UPDATE job_runs
                SET status = 'failed',
@@ -208,6 +215,7 @@ def _reserve_job_run(job_id: int, attempt: int, log_path: Path):
             "INSERT INTO job_runs (job_id, status, log_file, attempt) VALUES (?, 'running', ?, ?)",
             (job_id, str(log_path), attempt),
         )
+        conn.execute("DELETE FROM pending_retries WHERE job_id = ?", (job_id,))
         conn.commit()
         return dict(job), cur.lastrowid, "started"
     finally:
@@ -239,7 +247,7 @@ def run_rsync_job(job_id: int, attempt: int = 1):
     try:
         cmd = build_rsync_command(job)
         with open(log_path, "w") as log_f:
-            log_f.write(f"Command: {' '.join(cmd)}\n")
+            log_f.write(f"Command: {shlex.join(cmd)}\n")
             log_f.write(f"Started: {utc_now().isoformat()}\n")
             log_f.write(f"Attempt: {attempt}\n")
             if max_runtime > 0:
@@ -331,8 +339,8 @@ def run_rsync_job(job_id: int, attempt: int = 1):
             send_webhook(job, run_data, "failure")
             # Auto-retry if configured and attempts remain — hand the retry back
             # to the job runner instead of sleeping on the worker thread.
-            if retry_max > 0 and attempt < retry_max:
-                logger.info("Scheduling retry of job '%s' in %ds (attempt %d/%d)", job.get("name"), retry_delay, attempt + 1, retry_max)
+            if attempt <= retry_max:
+                logger.info("Scheduling retry %d/%d of job '%s' in %ds", attempt, retry_max, job.get("name"), retry_delay)
                 return RetryScheduled(attempt + 1, retry_delay)
         else:
             send_webhook(job, run_data, "success")
@@ -356,6 +364,6 @@ def run_rsync_job(job_id: int, attempt: int = 1):
         finally:
             conn.close()
 
-        if not rejected and retry_max > 0 and attempt < retry_max:
+        if not rejected and attempt <= retry_max:
             logger.info("Scheduling retry of job %d after exception in %ds", job_id, retry_delay)
             return RetryScheduled(attempt + 1, retry_delay)

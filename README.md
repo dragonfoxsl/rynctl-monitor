@@ -200,6 +200,7 @@ uppercase, lowercase, and a number.
 | Variable | Default | Description |
 |---|---|---|
 | `RYNCTL_PORT` | `8080` | HTTP port the server listens on |
+| `TZ` | `UTC` in Docker | Time zone that job schedules run in, for example `Asia/Colombo` |
 | `RYNCTL_SECRET` | *(required)* | HMAC key of at least 32 characters used to sign session cookies |
 | `RYNCTL_ADMIN_PASSWORD` | *(required)* | Policy-compliant initial password for the seeded `admin` user (only used when the database is first created) |
 | `RYNCTL_SECURE_COOKIES` | `false` | Set the `Secure` flag on the session cookie — enable when serving over HTTPS |

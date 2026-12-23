@@ -39,6 +39,20 @@ Host sync paths must be mounted explicitly and their permissions must allow UID
 `10001` to read source paths and write destination paths. SSH keys should be
 mounted under `/home/rynctl/.ssh`.
 
+A key copied straight from your own `~/.ssh` is usually readable only by you, so
+the container cannot use it. Make a copy that UID `10001` owns and mount that:
+
+```bash
+mkdir -p ssh
+sudo install -o 10001 -g 10001 -m 600 ~/.ssh/id_rsa ssh/id_rsa
+```
+
+The first time a job connects to a server, that server's host key is saved in
+`/data/known_hosts`. If the key changes later, the job fails instead of
+connecting. After a planned server rebuild, remove its line from that file. To
+check keys yourself up front, mount a `known_hosts` file as shown in
+`docker-compose.yml`.
+
 ## Job Permissions
 
 Treat the `rsync` role as trusted. Its jobs run as the same user as the app, so
@@ -56,6 +70,13 @@ on directories that untrusted people can write to.
 - v0.0.2 created an `admin` user with the password `admin`. An upgrade keeps that
   password, so change it.
 - Jobs whose source is `/` are refused, because `/` contains the data directory.
+
+## Upgrading From v0.1.0
+
+- Max Retries now counts retries only. A job set to 1 runs up to twice; before,
+  1 meant no retry at all.
+- Schedules follow `TZ`. If your environment or `.env` already sets it, Docker
+  schedules move from UTC to that zone.
 
 ## Backup And Restore Drill
 

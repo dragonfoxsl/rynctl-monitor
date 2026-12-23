@@ -21,6 +21,9 @@ async function cleanUp(page, id) {
 }
 
 test.describe("Job form", () => {
+  // Away from UTC, so times read in the wrong zone show up as hours old.
+  test.use({ timezoneId: "Asia/Colombo" });
+
   test.beforeEach(async ({ page }) => {
     await login(page);
   });
@@ -36,6 +39,8 @@ test.describe("Job form", () => {
     await expect
       .poll(async () => (await (await page.request.get(`/api/jobs/${id}/runs`)).json())[0]?.status)
       .toBe("success");
+    await page.goto("/#runs");
+    await expect(page.getByRole("row", { name: new RegExp(name) })).toContainText("just now");
     await cleanUp(page, id);
   });
 
