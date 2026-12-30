@@ -2,6 +2,8 @@
 Validation helpers for cron expressions and local path browsing.
 """
 
+import os
+import pwd
 import re
 import shlex
 from pathlib import Path
@@ -82,17 +84,33 @@ def validate_schedule(enabled: int, expr: str) -> None:
 # rsync options that let a job execute arbitrary commands (locally or on the
 # remote). The app supplies its own -e/ssh transport from ssh_port/ssh_key, so
 # users must never inject these via the flags or custom_flags fields.
-_FORBIDDEN_RSYNC_OPTS = ("-e", "--rsh", "--rsync-path", "--daemon", "--server", "--config")
+# --old-args lets the remote shell interpret paths, and "--" would turn the
+# app's own options after it into file names.
+_FORBIDDEN_RSYNC_OPTS = (
+    "-e", "--rsh", "--rsync-path", "--daemon", "--server", "--config", "--old-args", "--",
+)
 
-# Options whose value is a file or directory rsync reads or writes.
-_PATH_OPTS = {
-    "--backup-dir", "--compare-dest", "--copy-dest", "--early-input", "--exclude-from",
-    "--files-from", "--include-from", "--link-dest", "--log-file", "--only-write-batch",
-    "--partial-dir", "--password-file", "--read-batch", "--temp-dir", "--write-batch", "-T",
+# Options whose value is a file or directory rsync reads or writes. rsync looks
+# for a relative one in the destination or in the app's working directory.
+_DEST_PATH_OPTS = {
+    "--backup-dir", "--compare-dest", "--copy-dest", "--link-dest", "--partial-dir", "--temp-dir", "-T",
 }
-# Options whose value is a match pattern, where "/" anchors rather than names a path.
-_PATTERN_OPTS = {"--exclude", "--include", "--filter", "-f"}
+_CWD_PATH_OPTS = {
+    "--early-input", "--exclude-from", "--files-from", "--include-from", "--log-file",
+    "--only-write-batch", "--password-file", "--read-batch", "--write-batch",
+}
+_FILTER_OPTS = {"--filter", "-f"}
+# Every other option that takes a value, so that "--timeout 300" is not read as a path.
+_VALUE_OPTS = _DEST_PATH_OPTS | _CWD_PATH_OPTS | _FILTER_OPTS | {
+    "-B", "-@", "--address", "--block-size", "--bwlimit", "--checksum-choice", "--checksum-seed", "--chmod",
+    "--chown", "--compress-choice", "--compress-level", "--contimeout", "--debug", "--exclude", "--groupmap",
+    "--iconv", "--include", "--info", "--log-file-format", "--max-alloc", "--max-delete", "--max-size",
+    "--min-size", "--modify-window", "--out-format", "--outbuf", "--port", "--protocol", "--skip-compress",
+    "--sockopts", "--stop-after", "--stop-at", "--suffix", "--timeout", "--usermap",
+}
 _FILTER_MERGE = re.compile(r"^(?:merge|dir-merge|\.|:)[^\s_]*[\s_]+(.+)$")
+# A group of short options ends at the first one that takes a value: -avT/tmp or -avT /tmp
+_SHORT_WITH_VALUE = re.compile(r"-[^-TBMef@][^TBMef@]*([TBMef@])=?(.*)|-([TBMef@])=?(.*)", re.DOTALL)
 
 
 def validate_ssh_port(port: str) -> str:
@@ -105,14 +123,31 @@ def validate_ssh_port(port: str) -> str:
     return value
 
 
+def _split_flags(raw: str) -> list[str]:
+    """Split a flags field into words, adding the options that -M passes on to the
+    other side. In a local copy that other side is this machine too."""
+    try:
+        words = shlex.split(raw or "")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid rsync options: {exc}") from exc
+    tokens = []
+    for word in words:
+        short = _SHORT_WITH_VALUE.fullmatch(word)
+        if word.startswith("--remote-option="):
+            word = word.partition("=")[2]
+        elif short and "M" in (short[1], short[3]):
+            word = short[2] or short[4] or ""
+        elif word == "--remote-option":
+            word = ""
+        if word:  # An empty one is followed by the passed-on option as its own word
+            tokens.append(word)
+    return tokens
+
+
 def validate_rsync_flags(*flag_strings: str) -> None:
     """Reject user-supplied rsync flags that enable command execution."""
     for raw in flag_strings:
-        try:
-            tokens = shlex.split(raw or "")
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid rsync options: {exc}") from exc
-        for token in tokens:
+        for token in _split_flags(raw):
             name = token.split("=", 1)[0]
             short_rsh = token.startswith("-") and not token.startswith("--") and "e" in token[1:]
             if name in _FORBIDDEN_RSYNC_OPTS or short_rsh:
@@ -130,18 +165,28 @@ def validate_non_option_value(field: str, value: str) -> str:
     return cleaned
 
 
-def _reject_app_data():
-    raise HTTPException(status_code=400, detail="Jobs cannot read or write the app's own data directory or backups")
+_APP_DIR = Path(__file__).resolve().parent.parent
+# ssh finds its folder through the user database, not $HOME.
+_SSH_DIRS = [(Path(home) / ".ssh").resolve() for home in {
+    str(Path.home()), *(user.pw_dir for user in pwd.getpwall() if user.pw_uid == os.getuid())
+}]
+# /proc shows the app's environment, which holds its secrets. The SSH folder holds
+# private keys and a config file that can run commands.
+_SYSTEM = [Path("/proc"), _APP_DIR, *_SSH_DIRS]
 
 
-def _is_app_data(value: str, base: str = "") -> bool:
-    path = (Path(base) / value).resolve(strict=False)
-    return any(path.is_relative_to(own.resolve()) for own in (DATA_DIR, BACKUP_DIR))
-
-
-def _contains_app_data(value: str) -> bool:
-    path = Path(value).resolve(strict=False)
-    return any(own.resolve().is_relative_to(path) for own in (DATA_DIR, BACKUP_DIR))
+def _reject_private_path(path: Path, is_destination: bool = False) -> None:
+    """Refuse a path the app keeps to itself, following any symlinks in it."""
+    path = path.resolve(strict=False)
+    # A parent directory would carry the data directory along with it.
+    app_data = (DATA_DIR.resolve(), BACKUP_DIR.resolve())
+    if any(path.is_relative_to(own) or own.is_relative_to(path) for own in app_data):
+        raise HTTPException(status_code=400, detail="Jobs cannot read or write the app's own data directory or backups")
+    # Copying from a parent stays possible, for backups of a whole home directory.
+    if any(path.is_relative_to(own) or (is_destination and own.is_relative_to(path)) for own in _SYSTEM):
+        raise HTTPException(
+            status_code=400, detail="Jobs cannot use /proc, the SSH folder, or the app's own program files"
+        )
 
 
 def validate_job_location(field: str, value: str) -> str:
@@ -152,18 +197,20 @@ def validate_job_location(field: str, value: str) -> str:
         return cleaned
     if colon and "/" not in host:
         validate_remote_host(field, host)
+        if not host:
+            raise HTTPException(status_code=400, detail=f"{field} is missing a host before ':'")
         return cleaned
-    # A parent directory would carry the data directory along with it.
-    if cleaned and (_is_app_data(cleaned) or _contains_app_data(cleaned)):
-        _reject_app_data()
+    if cleaned:
+        _reject_private_path(Path(cleaned), is_destination=field == "destination")
     return cleaned
 
 
 def validate_remote_host(field: str, value: str) -> str:
     """rsync hands the part after '@' to ssh as its own argument, so that part
-    must not look like an option either."""
+    must not look like an option either. With a slash before the ':', rsync would
+    take the whole location for a local path."""
     cleaned = validate_non_option_value(field, value)
-    if re.search(r"\s", cleaned) or cleaned.rpartition("@")[2].startswith("-"):
+    if re.search(r"[\s/]", cleaned) or cleaned.rpartition("@")[2].startswith("-"):
         raise HTTPException(status_code=400, detail=f"{field} is not a valid host")
     return cleaned
 
@@ -177,25 +224,38 @@ def validate_ssh_key(value: str) -> str:
     return cleaned
 
 
-def _validate_flag_paths(flags: str, destination: str) -> None:
-    """Keep rsync options and stray path arguments out of the data directory."""
-    previous = ""
-    for token in shlex.split(flags or ""):
-        name, _, value = token.partition("=")
+def _flag_values(flags: str):
+    """Yield (option, value) for each option that has a value, and ("", word) for stray arguments."""
+    tokens = iter(_split_flags(flags))
+    for token in tokens:
         if not token.startswith("-"):
-            name, value = previous, token
-            if name not in _PATH_OPTS | _PATTERN_OPTS:
-                validate_job_location("custom_flags", token)
-        elif not token.startswith("--") and "/" in token:
-            name, value = "-T", token[token.index("/"):]
+            yield "", token
+            continue
+        name, equals, value = token.partition("=")
+        if not token.startswith("--"):
+            short = _SHORT_WITH_VALUE.fullmatch(token)
+            if not short:
+                continue
+            name, value = f"-{short[1] or short[3]}", short[2] or short[4]
+            equals = value
+        if not equals and name in _VALUE_OPTS:
+            value = next(tokens, "")
+        yield name, value
 
-        if name in ("--filter", "-f"):
-            merge = _FILTER_MERGE.match(value)
-            name, value = "--exclude-from", merge.group(1) if merge else ""
-        # Relative option paths are resolved against the destination by rsync.
-        if name in _PATH_OPTS and value and (_is_app_data(value) or _is_app_data(value, destination)):
-            _reject_app_data()
-        previous = token
+
+def _validate_flag_paths(flags: str, destination: str) -> None:
+    """Keep rsync options and stray path arguments away from the app's own files.
+    The destination is empty when it is on another machine."""
+    for name, value in _flag_values(flags):
+        if not name:
+            validate_job_location("custom_flags", value)
+        elif name in _FILTER_OPTS:
+            if merge := _FILTER_MERGE.match(value):
+                _reject_private_path(Path(merge[1]))
+        elif name in _CWD_PATH_OPTS and value:
+            _reject_private_path(Path(value))
+        elif name in _DEST_PATH_OPTS and value and (destination or value.startswith("/")):
+            _reject_private_path(Path(destination) / value)
 
 
 def validate_job_payload(body: dict) -> dict:
@@ -217,8 +277,11 @@ def validate_job_payload(body: dict) -> dict:
             body["destination"] = validate_job_location("destination", body.get("destination", ""))
     flags = (body.get("flags", ""), body.get("custom_flags", ""))
     validate_rsync_flags(*flags)
+    destination = body.get("destination") or ""
+    if body.get("remote_host") or ":" in destination.split("/")[0]:
+        destination = ""
     for value in flags:
-        _validate_flag_paths(value, body.get("destination") or "")
+        _validate_flag_paths(value, destination)
     return body
 
 

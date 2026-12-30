@@ -10,10 +10,11 @@ from pathlib import PurePosixPath
 
 from fastapi import APIRouter, HTTPException, Request
 
+from backend.config import child_env
 from backend.database import get_db, log_audit
 from backend.models import CrontabImportRequest
 from backend.scheduler import schedule_job
-from backend.security import require_auth, require_role
+from backend.security import require_role
 from backend.validation import validate_cron_expression, validate_job_payload
 
 router = APIRouter(prefix="/api", tags=["crontab"])
@@ -23,10 +24,11 @@ logger = logging.getLogger(__name__)
 @router.get("/crontab")
 def crontab(request: Request):
     """Scan the system crontab for lines containing 'rsync'."""
-    require_auth(request)
+    # These lines can hold credentials, and only these roles can import them.
+    require_role(request, "admin", "rsync")
     try:
         result = subprocess.run(
-            ["crontab", "-l"], capture_output=True, text=True, timeout=5
+            ["crontab", "-l"], capture_output=True, text=True, timeout=5, env=child_env()
         )
         if result.returncode != 0:
             return {"entries": [], "error": result.stderr.strip()}

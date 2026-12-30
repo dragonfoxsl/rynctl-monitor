@@ -14,7 +14,13 @@ from fastapi.staticfiles import StaticFiles
 from backend.database import init_db
 from backend.job_runner import load_retries, start_runner, stop_runner
 from backend.logging_config import setup_logging
-from backend.middleware import CSRFMiddleware, RateLimitMiddleware, RequestLoggingMiddleware, SecurityHeadersMiddleware
+from backend.middleware import (
+    BodyLimitMiddleware,
+    CSRFMiddleware,
+    RateLimitMiddleware,
+    RequestLoggingMiddleware,
+    SecurityHeadersMiddleware,
+)
 from backend.routes import auth, backup, crontab, health, jobs, metrics_route, notifications, runs, stats, transfer, users
 from backend.rsync import recover_running_jobs
 from backend.scheduler import catch_up_schedules, load_schedules, scheduler
@@ -88,6 +94,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="rynctl-monitor", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 # Middleware: the last one added is the outermost
+app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(CSRFMiddleware)
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(RequestLoggingMiddleware)

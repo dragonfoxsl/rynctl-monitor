@@ -2,6 +2,7 @@
 Authentication routes — login, logout, current user, CSRF token.
 """
 
+import logging
 from datetime import timedelta
 
 from fastapi import APIRouter, HTTPException, Request
@@ -23,13 +24,14 @@ from backend.security import (
 from backend.time_utils import format_db_timestamp, parse_db_timestamp, utc_now
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
 
 @router.post("/login")
-async def login(payload: LoginRequest):
+async def login(payload: LoginRequest, request: Request):
     username = payload.username
     password = payload.password
 
@@ -66,6 +68,8 @@ async def login(payload: LoginRequest):
                     (failed_attempts, lockout_until, user["id"]),
                 )
                 conn.commit()
+            client = request.client.host if request.client else "unknown"
+            logger.warning("Failed sign-in for %r from %s", username[:64], client)
             raise HTTPException(status_code=401, detail="Invalid credentials")
 
         token = create_session(user["id"])

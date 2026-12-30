@@ -10,6 +10,7 @@ import shlex
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from backend.config import child_env
 from backend.database import get_db, log_audit
 from backend.models import BrowseRequest, JobsImportRequest, SSHTestRequest
 from backend.security import require_auth, require_role
@@ -164,7 +165,7 @@ def test_ssh(payload: SSHTestRequest, request: Request):
     cmd.extend(["--", host, "echo", "rynctl-ok"])
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=10, env=child_env())
         if result.returncode == 0 and "rynctl-ok" in result.stdout:
             return {"ok": True, "message": f"Connected to {host} successfully"}
         return {
@@ -214,7 +215,7 @@ def browse_path(payload: BrowseRequest, request: Request):
         cmd.extend(["--", host, ls_cmd])
 
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=10, env=child_env())
             if result.returncode != 0:
                 return {"ok": False, "message": result.stderr.strip() or "Failed to list directory",
                         "entries": [], "path": path}

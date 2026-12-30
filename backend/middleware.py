@@ -8,11 +8,11 @@ import secrets
 import time
 from collections import defaultdict
 
-from fastapi import Request, Response
+from fastapi import HTTPException, Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from backend.config import RATE_LIMIT_RPM, SECURE_COOKIES
-from backend.security import get_csrf_token_for_session, unsign_token
+from backend.security import get_csrf_token_for_session, get_current_user, unsign_token
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +38,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "same-origin")
         response.headers.setdefault("Content-Security-Policy", self._CSP)
+        if request.url.path.startswith("/api"):
+            response.headers.setdefault("Cache-Control", "no-store")
         if SECURE_COOKIES:
             response.headers.setdefault(
                 "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
@@ -114,6 +116,50 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
             duration_ms,
         )
         return response
+
+
+class BodyLimitMiddleware:
+    """
+    Cap request bodies. FastAPI reads the whole body before a route can check who
+    sent it, so without this a visitor could fill the memory or /tmp.
+    """
+
+    VISITOR_LIMIT = 64 * 1024
+    USER_LIMIT = 10 * 1024 * 1024
+    RESTORE_LIMIT = 101 * 1024 * 1024  # the 100 MB the restore route accepts, plus form overhead
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] in ("GET", "HEAD", "OPTIONS"):
+            return await self.app(scope, receive, send)
+
+        request = Request(scope)
+        user = get_current_user(request)
+        limit = self.USER_LIMIT if user else self.VISITOR_LIMIT
+        if user and user["role"] == "admin" and scope["path"] == "/api/backup/restore":
+            limit = self.RESTORE_LIMIT
+
+        length = request.headers.get("content-length", "")
+        if length.isdigit() and int(length) > limit:
+            response = Response(
+                content='{"detail":"Request is too large"}', status_code=413, media_type="application/json"
+            )
+            return await response(scope, receive, send)
+
+        received = 0
+
+        async def limited_receive():
+            # Chunked requests do not say how long they are.
+            nonlocal received
+            message = await receive()
+            received += len(message.get("body", b""))
+            if received > limit:
+                raise HTTPException(status_code=413, detail="Request is too large")
+            return message
+
+        await self.app(scope, limited_receive, send)
 
 
 class CSRFMiddleware(BaseHTTPMiddleware):

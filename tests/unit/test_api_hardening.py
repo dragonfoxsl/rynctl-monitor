@@ -160,3 +160,64 @@ def test_ssh_test_and_browse_refuse_values_that_could_add_ssh_options(client, au
     monkeypatch.setattr("backend.routes.transfer.subprocess.run", lambda *a, **k: pytest.fail("ssh was started"))
     assert client.post("/api/ssh/test", json=login, headers=auth_headers).status_code == 400
     assert client.post("/api/browse", json={**login, "path": "/"}, headers=auth_headers).status_code == 400
+
+
+def test_large_requests_are_refused_before_they_are_read(client, app_ctx, db):
+    big = b"x" * 70_000
+    form = {"files": {"file": ("a.db", big)}}
+    assert client.post("/api/backup/restore", **form).status_code == 413
+    # Without a length up front, as a chunked upload
+    chunked = client.post("/api/auth/login", content=iter([big]), headers={"Content-Type": "application/json"})
+    assert chunked.status_code == 413
+    # A signed-in user may send more than a visitor, and only an admin a whole database
+    token = app_ctx["security"].create_session(1)
+    bearer = {"Authorization": f"Bearer {token}"}
+    assert client.post("/api/backup/restore", headers=bearer, **form).status_code == 400
+    db.execute("UPDATE users SET role = 'rsync' WHERE id = 1")
+    db.commit()
+    huge = {"files": {"file": ("a.db", b"x" * (11 * 1024 * 1024))}}
+    assert client.post("/api/backup/restore", headers=bearer, **huge).status_code == 413
+
+
+def test_restore_does_not_revive_ended_sessions(client, auth_headers, app_ctx, db):
+    ended = {"Authorization": f"Bearer {app_ctx['security'].create_session(1)}"}
+    assert client.get("/api/auth/me", headers=ended).status_code == 200
+    snapshot = client.get("/api/backup/download").content
+    cookie = client.cookies["session_token"]
+    client.cookies.clear()
+    assert client.post("/api/auth/logout", headers=ended).status_code == 200
+    db.close()
+    client.cookies["session_token"] = cookie
+    files = {"file": ("mine.db", snapshot)}
+    assert client.post("/api/backup/restore", files=files, headers=auth_headers).status_code == 200
+    assert client.get("/api/auth/me").status_code == 200  # the admin who restored stays signed in
+    client.cookies.clear()
+    assert client.get("/api/auth/me", headers=ended).status_code == 401
+
+
+def test_log_paths_from_the_database_cannot_leave_the_log_folder(client, auth_headers, app_ctx, db, tmp_path):
+    outside = tmp_path / "outside.log"
+    outside.write_text("private")
+    db.execute("INSERT INTO jobs (name, source, destination) VALUES ('j', '/a', '/b')")
+    db.execute("INSERT INTO job_runs (job_id, status, finished_at, log_file) VALUES (1, 'failed', '2020-01-01 00:00:00', ?)",
+               (str(outside),))
+    db.commit()
+    assert client.get("/api/runs/1/log").json()["content"] == ""
+    assert app_ctx["database"].prune_old_runs(1) == 1
+    assert outside.exists()
+
+
+def test_crontab_is_hidden_from_readonly_users(client, auth_headers, db):
+    assert client.get("/api/crontab").status_code == 200
+    db.execute("UPDATE users SET role = 'readonly' WHERE id = 1")
+    db.commit()
+    assert client.get("/api/crontab").status_code == 403
+
+
+def test_api_answers_are_not_cached(client):
+    assert client.get("/api/health").headers["cache-control"] == "no-store"
+
+
+def test_failed_sign_in_is_logged(client, caplog):
+    client.post("/api/auth/login", json={"username": "admin\nfake line", "password": "x"})
+    assert "Failed sign-in for 'admin\\nfake line'" in caplog.text

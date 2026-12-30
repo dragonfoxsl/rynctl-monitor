@@ -89,6 +89,12 @@
   `pip-audit` clean; frontend and e2e package audits clean; the e2e image built
   from the derived `PLAYWRIGHT_VERSION` and reported Playwright 1.64.0.
 
+- 2026-12-30, security review, branch `claude/project-thread-9lhmnm`: job validation reads
+  rsync options with their values (`_flag_values()` in `backend/validation.py`), child
+  processes get `child_env()`, and `BodyLimitMiddleware` is the innermost middleware. A new
+  rsync option that takes a separate value has to be added to `_VALUE_OPTS`. Full backend
+  suite, npm audits and `pip-audit` clean; see the pull request for the browser suite.
+
 ## Open Items
 
 - Keep the scheduled-job proof check in the e2e suite when scheduler behavior changes.

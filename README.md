@@ -113,6 +113,8 @@ Use the pre-built image from GitHub Container Registry — no local build requir
 ```bash
 docker run -d -p 8080:8080 \
   -v rynctl-data:/data \
+  --read-only --tmpfs /tmp --security-opt no-new-privileges \
+  --cap-drop ALL --cap-add CHOWN --cap-add SETGID --cap-add SETUID \
   -e RYNCTL_SECRET=replace-with-at-least-32-random-characters \
   -e RYNCTL_ADMIN_PASSWORD=ReplaceWithStrong123 \
   --name rynctl-monitor \
@@ -127,6 +129,8 @@ The image runs on x86-64 and, from v0.2.0, on ARM64 (64-bit Raspberry Pi OS, AWS
 docker build -t rynctl-monitor .
 docker run -d -p 8080:8080 \
   -v rynctl-data:/data \
+  --read-only --tmpfs /tmp --security-opt no-new-privileges \
+  --cap-drop ALL --cap-add CHOWN --cap-add SETGID --cap-add SETUID \
   -e RYNCTL_SECRET=replace-with-at-least-32-random-characters \
   -e RYNCTL_ADMIN_PASSWORD=ReplaceWithStrong123 \
   --name rynctl-monitor \
@@ -182,8 +186,8 @@ make backend-tests
 ```
 
 The backend test suite includes regression coverage for authentication cookies,
-CSRF protection, rsync option validation, crontab imports, backup integrity
-checks, scheduler behavior, and security headers.
+CSRF protection, rsync option validation, crontab imports, request size
+limits, backup integrity checks, scheduler behavior, and security headers.
 
 For full local verification:
 

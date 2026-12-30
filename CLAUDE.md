@@ -187,7 +187,7 @@ Schema auto-applied on first startup. New columns added via `ALTER TABLE IF NOT 
 - **Rate limiting**: Sliding window (60s) per session, per IP for login and visitors, configurable RPM
 - **Account lockout**: 5 failed attempts → 15min lockout
 - **Path browsing**: Validated against BROWSE_ROOTS whitelist + symlink resolution
-- **Subprocess**: rsync commands built from validated job data (`ssh_port` numeric, `-e`/`--rsh`/`--rsync-path` rejected in flags, including clustered short flags such as `-ae`), `--stats` always appended. `ssh_key` and hosts cannot carry extra ssh options, and jobs cannot use paths inside the data directory; checked on save and again on each run
+- **Subprocess**: rsync commands built from validated job data (`ssh_port` numeric, `-e`/`--rsh`/`--rsync-path` rejected in flags, including clustered short flags such as `-ae`), `--stats` always appended. `ssh_key` and hosts cannot carry extra ssh options, and jobs cannot use the data directory, `/proc`, the SSH folder, or the app's own files; checked on save and again on each run
 
 ## Key Conventions
 
@@ -202,7 +202,7 @@ Schema auto-applied on first startup. New columns added via `ALTER TABLE IF NOT 
 - Forms use `document.getElementById()` pattern (not controlled components)
 - CSS variables for theming (dark/light, accent colors)
 - JetBrains Mono for code, Inter for UI text
-- Middleware order: SecurityHeaders → RequestLogging → RateLimit → CSRF (outermost first)
+- Middleware order: SecurityHeaders → RequestLogging → RateLimit → CSRF → BodyLimit (outermost first)
 - Security headers (X-Content-Type-Options, X-Frame-Options, Referrer-Policy, CSP) on all responses; HSTS when `RYNCTL_SECURE_COOKIES=true`
 - Startup lifespan: init DB → recover interrupted runs → start scheduler → load cron schedules
 - Remote origin: `git@github.com:dragonfoxsl/rynctl-monitor.git`

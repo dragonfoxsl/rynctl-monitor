@@ -8,7 +8,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from backend.database import get_db
+from backend.database import LOGS_DIR, get_db
 from backend.rsync import read_tail
 from backend.security import require_auth
 
@@ -80,12 +80,13 @@ async def run_log(run_id: int, request: Request):
     finally:
         conn.close()
 
-    log_file = run["log_file"]
-    if not log_file or not Path(log_file).exists():
+    # Only the name counts: a restored database could point anywhere.
+    log_file = LOGS_DIR / Path(run["log_file"] or "").name
+    if not log_file.is_file():
         return {"content": "", "status": run["status"]}
 
     try:
-        return {"content": read_tail(Path(log_file), 50_000), "status": run["status"]}
+        return {"content": read_tail(log_file, 50_000), "status": run["status"]}
     except Exception:
         logger.exception("Unexpected failure reading run %d log", run_id)
         return {"content": "Unable to read log", "status": run["status"]}
