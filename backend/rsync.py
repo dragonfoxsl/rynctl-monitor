@@ -17,7 +17,7 @@ from typing import NamedTuple
 
 from fastapi import HTTPException
 
-from backend.config import JOB_TIMEOUT_SECS
+from backend.config import JOB_TIMEOUT_SECS, child_env
 from backend.database import LOGS_DIR, get_db
 from backend.metrics import metrics
 from backend.notifications import notify_run
@@ -355,6 +355,7 @@ def run_rsync_job(job_id: int, attempt: int = 1, dry_run: bool = False):
                 stdout=log_f,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
+                env=child_env(),
             )
             with _active_lock:
                 _active[job_id] = proc

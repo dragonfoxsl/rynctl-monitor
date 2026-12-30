@@ -225,7 +225,8 @@ def prune_old_runs(retention_days: int) -> int:
             log_file = r["log_file"]
             if log_file:
                 try:
-                    Path(log_file).unlink(missing_ok=True)
+                    # Only the name counts: a restored database could point anywhere.
+                    (LOGS_DIR / Path(log_file).name).unlink(missing_ok=True)
                 except OSError:
                     pass
 

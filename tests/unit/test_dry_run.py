@@ -4,6 +4,7 @@ import importlib
 import time
 
 import pytest
+from fastapi import HTTPException
 
 
 def _wait(check):
@@ -73,10 +74,10 @@ def test_failed_dry_run_is_not_retried_or_alerted(client, auth_headers, job, fol
 
 def test_a_saved_flag_cannot_turn_a_dry_run_into_a_real_one(rsync_module, folders):
     source, dest = folders
-    cmd = rsync_module.build_rsync_command(
-        {"source": f"{source}/", "destination": f"{dest}/", "flags": "-a", "custom_flags": "--"}, True
-    )
-    assert cmd[1] == "--dry-run"
+    job = {"source": f"{source}/", "destination": f"{dest}/", "flags": "-a", "custom_flags": "--no-n"}
+    assert rsync_module.build_rsync_command(job, True)[1] == "--dry-run"
+    with pytest.raises(HTTPException):
+        rsync_module.build_rsync_command({**job, "custom_flags": "--"}, True)
 
 
 @pytest.mark.parametrize("stop", [False, True])

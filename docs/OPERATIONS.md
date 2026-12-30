@@ -61,9 +61,14 @@ check keys yourself up front, mount a `known_hosts` file as shown in
 
 Treat the `rsync` role as trusted. Its jobs run as the same user as the app, so
 they can read and write any mounted path that user can. Jobs are refused when a
-path is, or contains, the app's data directory. That check cannot see symlinks
-nested inside a source directory, so avoid `--copy-links` and `--keep-dirlinks`
-on directories that untrusted people can write to.
+path is, or contains, the app's data directory, and when it is inside `/proc`, the
+app's SSH folder, or its program files. A job may still copy a parent of the SSH
+folder, such as a whole home directory, and that takes the private keys along.
+
+These checks cannot see symlinks nested inside a directory, so avoid `--copy-links`
+and `--keep-dirlinks` on directories that untrusted people can write to. Someone with
+the `rsync` role can combine the two, so give that role only to people you would
+trust with an admin account.
 
 ## Upgrading From v0.0.2
 
@@ -102,6 +107,19 @@ on directories that untrusted people can write to.
   `backup_failed`. They have no `run` object, and `failure` or `all` includes them.
 - Run history lists include dry runs, marked with `dry_run`. Totals leave them out.
 - `RYNCTL_RUN_RETENTION_DAYS` now keeps each job's last successful run.
+
+## Upgrading From v0.2.0 To v0.2.1
+
+- Saved jobs are checked again on each run, so a job that uses something newly refused
+  fails with "Job settings rejected". Refused now are `/proc`, the SSH folder, a
+  destination that contains the SSH folder, the app's program files, `--old-args`,
+  a bare `--`, and a Remote Host with a `/` in it.
+- If you start the container with `docker run`, recreate it with the options now shown
+  in the README. They make everything except `/data`, `/tmp`, and your mounts read-only.
+- Request bodies are limited to 64 KB before sign-in and 10 MB after it. Restoring a
+  database still accepts 100 MB.
+- If your Rynctl Monitor has users with the `rsync` or `readonly` role whom you do not
+  fully trust, change the admin password, `RYNCTL_SECRET`, and any alert tokens.
 
 ## Alerts
 

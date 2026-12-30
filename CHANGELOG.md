@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.1 (2026-12-30)
+
+A security release. Update soon if anyone besides you has an account, or if the app can be reached from outside your network.
+
+### Security
+
+- Stricter checks on job paths and rsync options. Jobs can no longer use `/proc`, the app's SSH folder, or its program files.
+- rsync and ssh no longer receive the app's own settings.
+- Large requests are refused before they are read, unless the sender is signed in.
+- Restoring a backup no longer brings back sessions that had ended.
+- Read-only users can no longer list the system crontab, which their menu already left out.
+- Failed sign-ins are logged with the address they came from.
+- The `docker run` commands in the README now restrict the container the way Docker Compose does.
+
+See [Upgrading From v0.2.0 To v0.2.1](https://github.com/dragonfoxsl/rynctl-monitor/blob/main/docs/OPERATIONS.md#upgrading-from-v020-to-v021) before you update.
+
 ## 0.2.0 (2026-12-23)
 
 ### New

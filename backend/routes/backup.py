@@ -127,10 +127,17 @@ def restore_backup(request: Request, file: UploadFile = File(...)):
             if not idle:
                 raise HTTPException(status_code=409, detail="Cannot restore while jobs are queued or running")
             with maintenance_boundary():
+                current = set()
                 if DB_PATH.exists():
                     safety = DATA_DIR / f"rynctl_pre_restore_{utc_now().strftime('%Y%m%d_%H%M%S_%f')}.db"
                     with closing(sqlite3.connect(str(DB_PATH))) as source:
                         copy_database(source, safety)
+                        current = {row[0] for row in source.execute("SELECT token FROM sessions")}
+                # Sessions that ended after the backup was made must not come back to life.
+                with closing(sqlite3.connect(str(upload_path))) as restored:
+                    ended = {row[0] for row in restored.execute("SELECT token FROM sessions")} - current
+                    restored.executemany("DELETE FROM sessions WHERE token = ?", [(token,) for token in ended])
+                    restored.commit()
                 # No connection can recreate stale sidecars between cleanup and replacement.
                 for suffix in ("-wal", "-shm"):
                     Path(f"{DB_PATH}{suffix}").unlink(missing_ok=True)

@@ -91,6 +91,13 @@ METRICS_ENABLED = os.environ.get("RYNCTL_METRICS", "true").lower() in ("1", "tru
 # Lets a Prometheus server read metrics without a user session
 METRICS_TOKEN = os.environ.get("RYNCTL_METRICS_TOKEN", "").strip()
 
+
+
+def child_env() -> dict[str, str]:
+    """Environment for the programs the app starts, which have no use for its settings and secrets."""
+    return {key: value for key, value in os.environ.items() if not key.startswith("RYNCTL_")}
+
+
 # ---------------------------------------------------------------------------
 # Refuse credentials that would make a network-exposed first start unsafe.
 # ---------------------------------------------------------------------------

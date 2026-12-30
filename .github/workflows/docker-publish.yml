@@ -98,7 +98,7 @@ jobs:
 
       - name: Prepare to build for ARM as well
         run: |
-          docker run --privileged --rm tonistiigi/binfmt:qemu-v9.2.2-52 --install arm64
+          docker run --privileged --rm tonistiigi/binfmt:qemu-v9.2.2-52@sha256:1b804311fe87047a4c96d38b4b3ef6f62fca8cd125265917a9e3dc3c996c39e6 --install arm64
           docker buildx create --use
 
       - name: Build and push Docker image

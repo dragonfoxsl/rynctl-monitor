@@ -1,5 +1,9 @@
 """Jobs run against the real rsync binary, plus the limits on what a job may do."""
 
+import os
+import pwd
+from pathlib import Path
+
 import pytest
 
 
@@ -42,6 +46,12 @@ def _create(client, headers, **fields):
     {"source": "user@-oProxyCommand=id:/x"},
     {"custom_flags": "user@-oProxyCommand=id:/x"},
     {"custom_flags": "--daemon"},
+    {"custom_flags": "--old-args"},
+    {"custom_flags": "--"},
+    {"custom_flags": "-aM--rsync-path=id"},
+    {"custom_flags": "--remote-option=--config=/tmp/x"},
+    {"remote_host": "/tmp/x"},
+    {"source": ":/tmp/x"},
 ])
 def test_ssh_option_injection_is_rejected(client, auth_headers, fields):
     assert _create(client, auth_headers, **fields).status_code == 400
@@ -70,12 +80,46 @@ def test_saved_job_with_injected_ssh_option_does_not_run(db, rsync_module, tmp_p
     {"custom_flags": "-T {data}"},
     {"custom_flags": "--filter='merge {data}/rynctl.db'"},
     {"custom_flags": "-f '. {data}/rynctl.db'"},
+    {"custom_flags": "-vf 'merge {data}/rynctl.db'"},
+    {"custom_flags": "-aT {data}"},
+    {"custom_flags": "--remote-option=--log-file={data}/x"},
+    {"custom_flags": "--remote-option --log-file={data}/x"},
+    {"custom_flags": "-aM--log-file={data}/x"},
+    {"custom_flags": "--partial-dir=../data/x", "destination": "{data}/../dst"},
 ])
 def test_jobs_cannot_touch_app_data(app_ctx, client, auth_headers, fields):
     data = app_ctx["data_dir"]
     res = _create(client, auth_headers, **{k: v.format(data=data) for k, v in fields.items()})
     assert res.status_code == 400
     assert "data directory" in res.json()["detail"]
+
+
+@pytest.mark.parametrize("fields", [
+    {"custom_flags": "--from0 --files-from=/proc/self/environ"},
+    {"custom_flags": "--exclude-from /proc/1/environ"},
+    {"source": "/proc/self/environ"},
+    {"source": "{ssh}/"},
+    {"destination": "{ssh}/"},
+    {"destination": "{ssh}/.."},
+    {"custom_flags": "--log-file={ssh}/config"},
+    {"custom_flags": "--files-from={app}/.env"},
+    {"destination": "{app}/backend/"},
+])
+def test_jobs_cannot_use_secrets_or_code_of_the_app(client, auth_headers, fields):
+    paths = {
+        "ssh": Path(pwd.getpwuid(os.getuid()).pw_dir) / ".ssh",
+        "app": Path(__file__).resolve().parents[2],
+    }
+    res = _create(client, auth_headers, **{k: v.format(**paths) for k, v in fields.items()})
+    assert res.status_code == 400
+    assert "Jobs cannot use" in res.json()["detail"]
+
+
+def test_programs_started_by_the_app_do_not_get_its_secrets(monkeypatch, app_ctx):
+    from backend.config import child_env
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/agent")
+    assert child_env()["SSH_AUTH_SOCK"] == "/tmp/agent"
+    assert not [key for key in child_env() if key.startswith("RYNCTL_")]
 
 
 def test_symlink_to_app_data_is_rejected_when_the_job_runs(app_ctx, db, rsync_module, tmp_path):
@@ -90,6 +134,10 @@ def test_symlink_to_app_data_is_rejected_when_the_job_runs(app_ctx, db, rsync_mo
     {"custom_flags": "--exclude=/ --exclude /cache --filter='- /tmp'"},
     {"custom_flags": "--timeout=300 --partial-dir=.rsync-partial"},
     {"custom_flags": "--link-dest=/backups/latest"},
+    {"custom_flags": "--timeout 300 --chmod u+w --out-format '%n' --max-size 1G -B 4096"},
+    {"custom_flags": "-M--fake-super --remote-option=--sparse", "remote_host": "host"},
+    {"custom_flags": "--partial-dir=.rsync-partial", "destination": "host:/dst"},
+    {"custom_flags": "--partial-dir=.rsync-partial", "destination": "/data", "remote_host": "host"},
     {"source": "user@host:/", "destination": "/tmp/dst"},
     {"remote_host": "user@host", "ssh_key": "~/.ssh/id_rsa", "destination": "/data"},
     {"source": "rsync://host/module"},
