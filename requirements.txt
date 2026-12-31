@@ -1,4 +1,4 @@
-fastapi==0.168.3
+fastapi==0.168.5
 uvicorn[standard]==0.58.0
 python-multipart==0.0.37
-apscheduler==3.11.3
+apscheduler==3.11.4
