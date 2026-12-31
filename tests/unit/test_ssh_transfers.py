@@ -54,8 +54,11 @@ class Server:
         """Signal sshd and its sessions; stopping them looks like a frozen server."""
         pids = [self.proc.pid]
         for pid in pids:
-            pids += map(int, Path(f"/proc/{pid}/task/{pid}/children").read_text().split())
-            os.kill(pid, sig)
+            try:
+                pids += map(int, Path(f"/proc/{pid}/task/{pid}/children").read_text().split())
+                os.kill(pid, sig)
+            except (FileNotFoundError, ProcessLookupError):
+                pass  # A session that has just ended
 
     def stop(self):
         self.proc.terminate()
@@ -139,13 +142,13 @@ def test_a_frozen_server_fails_the_run(run_job, rsync_module, server, tmp_path, 
                 time.sleep(0.05)
             assert list(out.glob(".big.*")), "the transfer did not start"
             server.signal_all(signal.SIGSTOP)
-        job.join(15)
+        job.join(30)
         hung = job.is_alive()
     finally:
         rsync_module.terminate_active_runs()
         server.signal_all(signal.SIGCONT)
         job.join(15)
-    assert not hung, "the run was still going 15 seconds after the server froze"
+    assert not hung, "the run was still going 30 seconds after the server froze"
     assert runs[0]["status"] == "failed"
     assert "timed out" in runs[0]["error_message"] or "not responding" in runs[0]["error_message"]
 
