@@ -121,7 +121,7 @@ trust with an admin account.
 - If your Rynctl Monitor has users with the `rsync` or `readonly` role whom you do not
   fully trust, change the admin password, `RYNCTL_SECRET`, and any alert tokens.
 
-## Upgrading From v0.2.1
+## Upgrading From v0.2.1 To v0.2.2
 
 - A schedule with both a day of month and a weekday now runs when either one matches,
   as cron does. Before, both had to match, so `0 0 1 * 1` only ran when the 1st was a

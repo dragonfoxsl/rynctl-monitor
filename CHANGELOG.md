@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.2 (2026-12-31)
+
+**Check your schedules before you update.** A schedule with both a day of month and a weekday will run more often.
+
+### Changed
+
+- Schedules with both a day of month and a weekday now run when either one matches, as cron does. `0 0 1 * 1` runs on the 1st and on every Monday. Before, it only ran when the 1st was a Monday.
+
+### Fixed
+
+- Jobs over SSH no longer hang forever when the server stops answering. They fail within about a minute, then alert and retry as set.
+- Data sizes were far too small for jobs using `-h`, which is in the default options. A 2 GB copy was recorded as 2 bytes. Runs already recorded keep their old sizes.
+
+See [Upgrading From v0.2.1 To v0.2.2](https://github.com/dragonfoxsl/rynctl-monitor/blob/main/docs/OPERATIONS.md#upgrading-from-v021-to-v022) before you update.
+
 ## 0.2.1 (2026-12-30)
 
 A security release. Update soon if anyone besides you has an account, or if the app can be reached from outside your network.
