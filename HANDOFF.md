@@ -43,6 +43,13 @@
 
 ## Latest Verification
 
+- 2026-12-31, v0.2.2: sizes printed with a unit are read correctly, SSH commands have
+  connect and keepalive limits (`ssh_options()` in `backend/ssh.py`), and cron day of
+  month and weekday are ORed (`build_cron_trigger()`). With `-hh`, sizes still read 2 to
+  11% low, because rsync prints the same letters for units of 1024. Checked against real
+  SSH servers that were paused and powered off mid-copy. Full backend and browser suites
+  passed in CI.
+
 - 2026-12-23, v0.2.0: dry runs, alerts to Slack, Discord, Telegram, and email, an alert
   for jobs with no successful run in a set number of days, and daily database copies.
   Images are built for ARM64 too, and tag builds publish the matching `CHANGELOG.md`
