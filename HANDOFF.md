@@ -4,6 +4,8 @@
 
 - Default branch: `main`
 - Remote: `git@github.com:dragonfoxsl/rynctl-monitor.git`
+- `v0.2.2` was tagged on 2026-12-31 at `fe73906`. Before relying on it, check that the
+  release workflow passed and that `0.2.2`, `0.2`, and `latest` in GHCR are the same image.
 - CI runs on push, pull request, manual dispatch, and Fridays at `03:00 UTC`.
 - Current CI runs backend tests, frontend build/audit, package audit, Python
   audit (`pip-audit`), and the Dockerized browser/API and scheduler smoke
@@ -27,6 +29,16 @@
 - Keep code and configuration files under 1000 lines, and normal documentation under 2000 lines.
 - Add concise comments only for non-obvious behavior, security decisions, or integration details.
 - Before pushing, check configured GitHub Actions and Dependabot status for failures or open alerts.
+
+## Release Steps
+
+1. Merge the fixes, then a pull request with the version's `CHANGELOG.md` section and its
+   upgrade notes in `docs/OPERATIONS.md`. The release job fails without the changelog section.
+2. Wait for `main` to go green, then push the `vX.Y.Z` tag on the merged commit.
+3. Check that the version, minor, and `latest` tags in GHCR are the same new image. If the
+   run fails for an outside reason, re-run its failed jobs instead of moving the tag.
+
+`main` requires one approving review, and authors cannot approve their own pull request.
 
 ## Verification Baseline
 
@@ -102,7 +114,32 @@
   rsync option that takes a separate value has to be added to `_VALUE_OPTS`. Full backend
   suite, npm audits and `pip-audit` clean; see the pull request for the browser suite.
 
+## Known Bugs
+
+Found while testing v0.2.1 on 2026-12-31 and not fixed in v0.2.2:
+
+- Medium: a job saved with `-n` in its flags reports success but copies nothing, so its
+  history looks like a working backup. Fix this one first.
+- Medium: `--link-dest` and `--backup-dir` paths under `/data` on a remote server are refused
+  (`_validate_flag_paths()` in `backend/validation.py`). A relative path works.
+- Low: scheduled runs skipped because the job is still running leave no trace in the history.
+- Low: `PUT /api/jobs/{id}` accepts a blank name, source, or destination.
+- Low: deleting a job leaves its log files in `/data/logs`, and retention never removes them.
+- Low: dry-run lists are cut to the last 50 KB without saying so.
+- Low: a job with a remote source and a remote destination can be saved and fails with a vague
+  message, and a run interrupted by an app restart shows as rsync error 20.
+
+## Not Tested
+
+- Real delivery to Slack, Discord, Telegram, or email, and quiet-job alerts.
+- Running the ARM64 image. CI only builds it.
+- Safari, Firefox, and screen readers.
+- Rolling back an upgrade.
+
 ## Open Items
+
+- Dependency updates #44 (npm) and #45 (pip) passed their checks and are open. Package updates
+  reach users only in the next tagged release.
 
 - Keep the scheduled-job proof check in the e2e suite when scheduler behavior changes.
 - Keep e2e workflow fixture creation after the e2e image build and use `--no-deps` for the test run.
