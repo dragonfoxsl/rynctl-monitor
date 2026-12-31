@@ -3,9 +3,12 @@
 import getpass
 import os
 import shutil
+import signal
 import socket
 import subprocess
+import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -46,6 +49,13 @@ class Server:
                     return
             time.sleep(0.05)
         raise RuntimeError("sshd did not start")
+
+    def signal_all(self, sig):
+        """Signal sshd and its sessions; stopping them looks like a frozen server."""
+        pids = [self.proc.pid]
+        for pid in pids:
+            pids += map(int, Path(f"/proc/{pid}/task/{pid}/children").read_text().split())
+            os.kill(pid, sig)
 
     def stop(self):
         self.proc.terminate()
@@ -107,6 +117,37 @@ def test_changed_host_key_is_refused(run_job, server, tmp_path, host):
     run = run_job(**fields)
     assert run["status"] == "failed"
     assert "Host key verification failed" in run["error_message"]
+
+
+@pytest.mark.parametrize("freeze", ["before connecting", "during the transfer"])
+def test_a_frozen_server_fails_the_run(run_job, rsync_module, server, tmp_path, host, monkeypatch, freeze):
+    monkeypatch.setattr("backend.ssh.CONNECT_TIMEOUT_SECS", 1, raising=False)
+    monkeypatch.setattr("backend.ssh.KEEPALIVE_SECS", 1, raising=False)
+    source, out = tmp_path / "src", tmp_path / "out"
+    source.mkdir()
+    (source / "big").write_bytes(os.urandom(3_000_000))
+    runs = []
+    job = threading.Thread(target=lambda: runs.append(run_job(
+        source=f"{source}/", destination=f"{out}/", remote_host=host, bandwidth_limit="100")))
+    try:
+        if freeze == "before connecting":
+            server.signal_all(signal.SIGSTOP)
+        job.start()
+        if freeze == "during the transfer":
+            deadline = time.monotonic() + 10
+            while not list(out.glob(".big.*")) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert list(out.glob(".big.*")), "the transfer did not start"
+            server.signal_all(signal.SIGSTOP)
+        job.join(15)
+        hung = job.is_alive()
+    finally:
+        rsync_module.terminate_active_runs()
+        server.signal_all(signal.SIGCONT)
+        job.join(15)
+    assert not hung, "the run was still going 15 seconds after the server froze"
+    assert runs[0]["status"] == "failed"
+    assert "timed out" in runs[0]["error_message"] or "not responding" in runs[0]["error_message"]
 
 
 def test_connection_test_and_browse(client, auth_headers, server, tmp_path, host):

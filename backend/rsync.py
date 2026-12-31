@@ -35,7 +35,7 @@ STOP_GRACE_SECS = 10
 # rsync prints its totals and final errors last, so the end of the output is enough.
 OUTPUT_TAIL_BYTES = 64 * 1024
 _ERROR_LINE = re.compile(
-    r"^(rsync error: |rsync: |rsync warning: |ssh: |@ERROR|Host key verification failed|kex_exchange|Connection |.*Permission denied)"
+    r"^(rsync error: |rsync: |rsync warning: |ssh: |@ERROR|Host key verification failed|kex_exchange|Connection |Timeout, server |.*Permission denied)"
 )
 _run_lock = threading.Lock()
 
