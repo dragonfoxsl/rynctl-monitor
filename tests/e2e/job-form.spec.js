@@ -65,6 +65,13 @@ test.describe("Job form", () => {
     await cleanUp(page, job.id);
   });
 
+  test("a schedule with a day of month and a weekday is described as either one", async ({ page }) => {
+    await page.goto("/#create-job");
+    await page.getByRole("switch", { name: /schedule/i }).click();
+    await page.locator("#jf-schedule").fill("0 0 1 6 1");
+    await expect(page.getByText("At 00:00, on day 1 of the month, or on Monday, in June").first()).toBeVisible();
+  });
+
   test("form cards keep their padding", async ({ page }) => {
     await page.goto("/#create-job");
     const input = page.locator("#jf-name");

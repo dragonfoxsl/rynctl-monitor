@@ -35,7 +35,7 @@ STOP_GRACE_SECS = 10
 # rsync prints its totals and final errors last, so the end of the output is enough.
 OUTPUT_TAIL_BYTES = 64 * 1024
 _ERROR_LINE = re.compile(
-    r"^(rsync error: |rsync: |rsync warning: |ssh: |@ERROR|Host key verification failed|kex_exchange|Connection |.*Permission denied)"
+    r"^(rsync error: |rsync: |rsync warning: |ssh: |@ERROR|Host key verification failed|kex_exchange|Connection |Timeout, server |.*Permission denied)"
 )
 _run_lock = threading.Lock()
 
@@ -145,21 +145,26 @@ def build_rsync_command(job: dict, dry_run: bool = False) -> list[str]:
     return cmd
 
 
+def _parse_size(output: str, label: str) -> int:
+    """Read one of rsync's size totals, which -h prints rounded and with a unit, such as 2.15G."""
+    m = re.search(rf"{label}:\s+([\d,.]+)([KMGTP]?)", output)
+    if not m:
+        return 0
+    # -hh counts in 1024s but prints the same units, so its totals read 2-11% low.
+    return round(float(m.group(1).replace(",", "")) * 1000 ** " KMGTP".index(m.group(2) or " "))
+
+
 def parse_rsync_stats(output: str) -> dict:
     """Extract transfer statistics from rsync --stats output."""
-    stats = {"bytes_transferred": 0, "files_transferred": 0, "total_size": 0}
-
-    m = re.search(r"Total transferred file size:\s+([\d,]+)", output)
-    if m:
-        stats["bytes_transferred"] = int(m.group(1).replace(",", ""))
+    stats = {
+        "bytes_transferred": _parse_size(output, "Total transferred file size"),
+        "files_transferred": 0,
+        "total_size": _parse_size(output, "Total file size"),
+    }
 
     m = re.search(r"Number of (?:regular )?files transferred:\s+([\d,]+)", output)
     if m:
         stats["files_transferred"] = int(m.group(1).replace(",", ""))
-
-    m = re.search(r"Total file size:\s+([\d,]+)", output)
-    if m:
-        stats["total_size"] = int(m.group(1).replace(",", ""))
 
     return stats
 

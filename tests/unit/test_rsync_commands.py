@@ -145,3 +145,29 @@ def test_symlink_to_app_data_is_rejected_when_the_job_runs(app_ctx, db, rsync_mo
 def test_ordinary_settings_are_accepted(client, auth_headers, fields):
     res = _create(client, auth_headers, **fields)
     assert res.status_code == 200, res.text
+
+
+@pytest.mark.parametrize("flags", ["-a", "-avh", "-a -h -h"])
+def test_large_sizes_are_recorded(db, rsync_module, tmp_path, flags):
+    source = tmp_path / "src"
+    source.mkdir()
+    with open(source / "big", "wb") as f:
+        f.truncate(3_000_000)
+
+    run = _run(db, rsync_module, source=f"{source}/", destination=f"{tmp_path}/dst/", flags=flags)
+
+    # -h rounds what rsync prints, so only a small error is allowed.
+    assert run["bytes_transferred"] == pytest.approx(3_000_000, rel=0.05)
+    assert run["total_size"] == pytest.approx(3_000_000, rel=0.05)
+
+
+@pytest.mark.parametrize("printed, expected", [
+    ("0", 0), ("999", 999), ("1,234", 1234), ("2147483648", 2147483648),
+    ("1.50K", 1_500), ("2.15G", 2_150_000_000), ("1.20T", 1_200_000_000_000), ("3.00P", 3_000_000_000_000_000),
+])
+def test_sizes_are_read_in_every_format_rsync_prints(rsync_module, printed, expected):
+    stats = rsync_module.parse_rsync_stats(
+        f"Number of regular files transferred: 1,002\n"
+        f"Total file size: {printed} bytes\nTotal transferred file size: {printed} bytes\n"
+    )
+    assert stats == {"bytes_transferred": expected, "total_size": expected, "files_transferred": 1002}

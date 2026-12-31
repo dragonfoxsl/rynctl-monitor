@@ -125,22 +125,25 @@ export function describeCron(expr) {
     pieces.push(`${mDesc}, ${hDesc}`);
   }
 
+  // Cron runs on either day when both are set, unless one of them starts with *
+  const eitherDay = !dom.startsWith('*') && !dow.startsWith('*');
+
   // Day of month
   if (dom !== '*') {
     const d = describeField(dom);
     pieces.push(dom.includes('/') ? `every ${dom.split('/')[1]} days` : `on day ${d} of the month`);
   }
 
+  // Day of week
+  if (dow !== '*') {
+    const d = describeField(dow, dayNames);
+    pieces.push((eitherDay ? 'or ' : '') + (dow.includes('/') ? `every ${dow.split('/')[1]} days of the week` : `on ${d}`));
+  }
+
   // Month
   if (mon !== '*') {
     const m = describeField(mon, monthNames);
     pieces.push(`in ${m}`);
-  }
-
-  // Day of week
-  if (dow !== '*') {
-    const d = describeField(dow, dayNames);
-    pieces.push(dow.includes('/') ? `every ${dow.split('/')[1]} days of the week` : `on ${d}`);
   }
 
   return pieces.join(', ') || 'Every minute';

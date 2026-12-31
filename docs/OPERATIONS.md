@@ -121,6 +121,16 @@ trust with an admin account.
 - If your Rynctl Monitor has users with the `rsync` or `readonly` role whom you do not
   fully trust, change the admin password, `RYNCTL_SECRET`, and any alert tokens.
 
+## Upgrading From v0.2.1
+
+- A schedule with both a day of month and a weekday now runs when either one matches,
+  as cron does. Before, both had to match, so `0 0 1 * 1` only ran when the 1st was a
+  Monday. Check such schedules before upgrading, because they will run more often.
+- SSH jobs fail about a minute after the server stops answering, instead of waiting
+  forever, so they now alert and retry.
+- Data sizes are now right for jobs that use `-h`, which the default flags do. Runs
+  recorded by earlier versions keep the wrong sizes.
+
 ## Alerts
 
 Fill in the settings of the channels you want, restart, then use **Send Test Alert**

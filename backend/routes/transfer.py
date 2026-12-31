@@ -157,7 +157,7 @@ def test_ssh(payload: SSHTestRequest, request: Request):
     port = validate_ssh_port(port)
     key = validate_ssh_key(key)
 
-    cmd = ["ssh", *ssh_options(), "-o", "ConnectTimeout=5"]
+    cmd = ["ssh", *ssh_options(connect_timeout=5)]
     if port and port != "22":
         cmd.extend(["-p", str(port)])
     if key:
@@ -207,7 +207,7 @@ def browse_path(payload: BrowseRequest, request: Request):
         # Remote listing via SSH
         # Use ls -1pa to get entries with / suffix for directories
         ls_cmd = f"ls -1pa -- {shlex.quote(path)} 2>/dev/null"
-        cmd = ["ssh", *ssh_options(), "-o", "ConnectTimeout=5"]
+        cmd = ["ssh", *ssh_options(connect_timeout=5)]
         if port and port != "22":
             cmd.extend(["-p", str(port)])
         if key:

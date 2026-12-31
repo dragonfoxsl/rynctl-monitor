@@ -9,6 +9,7 @@ import shlex
 from pathlib import Path
 
 from fastapi import HTTPException
+from apscheduler.triggers.combining import OrTrigger
 from apscheduler.triggers.cron import CronTrigger
 
 from backend.config import BROWSE_ROOTS
@@ -53,15 +54,21 @@ def _cron_weekdays(field: str) -> str:
     return ",".join(_CRON_DAYS[day] for day in sorted(days))
 
 
-def build_cron_trigger(expr: str) -> CronTrigger:
-    """Build a trigger from a standard five-field cron expression."""
+def build_cron_trigger(expr: str) -> CronTrigger | OrTrigger:
+    """Build a trigger from a standard five-field cron expression.
+
+    As in cron, a day of month and a weekday that are both set mean either one,
+    unless one of them starts with "*".
+    """
     parts = expr.split()
     if len(parts) != 5:
         raise ValueError(f"Wrong number of fields; got {len(parts)}, expected 5")
     minute, hour, day, month, weekday = parts
-    return CronTrigger(
-        minute=minute, hour=hour, day=day, month=month, day_of_week=_cron_weekdays(weekday)
-    )
+    time = {"minute": minute, "hour": hour, "month": month}
+    day_of_week = _cron_weekdays(weekday)
+    if day.startswith("*") or weekday.startswith("*"):
+        return CronTrigger(**time, day=day, day_of_week=day_of_week)
+    return OrTrigger([CronTrigger(**time, day=day), CronTrigger(**time, day_of_week=day_of_week)])
 
 
 def validate_cron_expression(expr: str) -> str:
