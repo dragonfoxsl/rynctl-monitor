@@ -221,6 +221,25 @@ def test_cron_weekdays_follow_standard_cron(app_ctx, field, expected):
     assert " ".join(fired) == expected
 
 
+@pytest.mark.parametrize("cron, expected", [
+    ("0 2 1 * 1", [1, 4, 11, 18, 25]),   # both set: either one is enough
+    ("0 2 4,5 * 1", [4, 5, 11, 18, 25]),  # the 4th is a Monday and runs once
+    ("0 2 1 * *", [1]),
+    ("0 2 * * 1", [4, 11, 18, 25]),
+    ("0 2 */10 * 1", [11]),               # cron needs both when either starts with *
+    ("0 2 1-7 * */2", [2, 3, 5, 7]),
+])
+def test_day_of_month_and_weekday_combine_as_in_cron(app_ctx, cron, expected):
+    validation = importlib.import_module("backend.validation")
+    trigger = validation.build_cron_trigger(cron)
+    now = datetime(2027, 1, 1).astimezone()  # January 2027 starts on a Friday
+    fired = []
+    while (run := trigger.get_next_fire_time(None, now)).month == 1:
+        fired.append(run.day)
+        now = run + timedelta(minutes=1)
+    assert fired == expected
+
+
 @pytest.mark.parametrize("field", ["8", "5-1", "*/0", "x", "1-", ""])
 def test_invalid_weekdays_are_rejected(app_ctx, field):
     validation = importlib.import_module("backend.validation")
